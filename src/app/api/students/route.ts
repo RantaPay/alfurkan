@@ -8,6 +8,7 @@ import {
   deleteStudent,
   promoteStudentsSession,
   autoPromoteAllStudents,
+  StudentInputError,
 } from "@/lib/data-store";
 
 export async function GET(request: Request) {
@@ -36,8 +37,11 @@ export async function POST(request: Request) {
 
     // Check if bulk import
     if (Array.isArray(body)) {
-      const createdList = await importStudentsBulk(body);
-      return NextResponse.json({ success: true, count: createdList.length, students: createdList }, { status: 201 });
+      const { created, skipped } = await importStudentsBulk(body);
+      return NextResponse.json(
+        { success: true, count: created.length, students: created, skippedCount: skipped.length, skipped },
+        { status: 201 }
+      );
     }
 
     // Single student creation
@@ -60,6 +64,9 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ success: true, student }, { status: 201 });
   } catch (error: any) {
+    if (error instanceof StudentInputError) {
+      return NextResponse.json({ success: false, error: error.message }, { status: error.status });
+    }
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });
   }
 }

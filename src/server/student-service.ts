@@ -107,12 +107,51 @@ export async function getStudentByRegNumber(regNumber: string): Promise<Student 
 }
 
 // Student Creation & Bulk Import
+// An error whose message is safe to show to staff as-is; `status` is the HTTP status to return.
+export class StudentInputError extends Error {
+  constructor(message: string, public status = 400) {
+    super(message);
+    this.name = "StudentInputError";
+  }
+}
+
+async function duplicateRegNumberError(regNumber: string): Promise<StudentInputError> {
+  const existing = await prisma.student.findFirst({
+    where: { regNumber: { equals: regNumber, mode: "insensitive" } },
+    select: { regNumber: true, fullName: true, class: true },
+  });
+  const owner = existing ? ` by ${existing.fullName} (${existing.class})` : "";
+  const reg = existing?.regNumber || regNumber;
+  return new StudentInputError(
+    `Reg number ${reg} is already used${owner}. If this is the same child, they are already enrolled: search for ${reg} on the Students page instead. Otherwise, enter a different reg number or leave it empty to generate one.`,
+    409
+  );
+}
+
+// Next free AIA/<year>/NNNN number, based on the highest one issued, so deleting students never reuses a number.
+async function nextGeneratedRegNumber(): Promise<string> {
+  const prefix = `AIA/${new Date().getFullYear()}/`;
+  const issued = await prisma.student.findMany({
+    where: { regNumber: { startsWith: prefix } },
+    select: { regNumber: true },
+  });
+  const highest = issued.reduce((max, s) => {
+    const n = Number(s.regNumber.slice(prefix.length));
+    return Number.isFinite(n) && n > max ? n : max;
+  }, 100);
+  return `${prefix}${String(highest + 1).padStart(4, "0")}`;
+}
+
 export async function createStudent(input: any): Promise<Student> {
   let regNumber = input.regNumber?.trim();
-  if (!regNumber) {
-    const count = await prisma.student.count();
-    const year = new Date().getFullYear();
-    regNumber = `AIA/${year}/${String(count + 101).padStart(4, "0")}`;
+  if (regNumber) {
+    const taken = await prisma.student.findFirst({
+      where: { regNumber: { equals: regNumber, mode: "insensitive" } },
+      select: { id: true },
+    });
+    if (taken) throw await duplicateRegNumberError(regNumber);
+  } else {
+    regNumber = await nextGeneratedRegNumber();
   }
 
   const totalBill = Number(input.totalTermBill) || 0;
@@ -131,6 +170,12 @@ export async function createStudent(input: any): Promise<Student> {
       balanceRemaining: totalBill,
       status: "UNPAID",
     },
+  }).catch(async (err) => {
+    // Another enrollment took this reg number between the check above and this insert
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+      throw await duplicateRegNumberError(regNumber);
+    }
+    throw err;
   });
 
   await prisma.auditLog.create({
@@ -149,57 +194,76 @@ export async function createStudent(input: any): Promise<Student> {
   return formatStudent(student);
 }
 
-export async function importStudentsBulk(studentsList: any[]): Promise<Student[]> {
+// Creates students from a list. A reg number that already exists is skipped and reported,
+// never overwritten (the spreadsheet import at /api/students/import is the update path).
+export async function importStudentsBulk(
+  studentsList: any[]
+): Promise<{ created: Student[]; skipped: { regNumber: string; fullName: string; reason: string }[] }> {
   const created: Student[] = [];
-  const year = new Date().getFullYear();
-  const currentCount = await prisma.student.count();
+  const skipped: { regNumber: string; fullName: string; reason: string }[] = [];
 
-  for (let i = 0;i < studentsList.length;i++) {
-    const s = studentsList[i];
-    if (!s.fullName?.trim()) continue;
+  const existing = await prisma.student.findMany({ select: { regNumber: true, fullName: true } });
+  const taken = new Map(existing.map((s) => [s.regNumber.trim().toUpperCase(), s.fullName]));
 
-    const regNumber =
-      s.regNumber?.trim() || `AIA/${year}/${String(currentCount + i + 101).padStart(4, "0")}`;
+  const prefix = `AIA/${new Date().getFullYear()}/`;
+  let nextNumber = Number((await nextGeneratedRegNumber()).slice(prefix.length));
+
+  for (const s of studentsList) {
+    const fullName = s.fullName?.trim();
+    if (!fullName) continue;
+
+    let regNumber = s.regNumber?.trim();
+    if (regNumber) {
+      const owner = taken.get(regNumber.toUpperCase());
+      if (owner) {
+        skipped.push({ regNumber, fullName, reason: `Reg number ${regNumber} is already used by ${owner}.` });
+        continue;
+      }
+    } else {
+      while (taken.has(`${prefix}${String(nextNumber).padStart(4, "0")}`)) nextNumber++;
+      regNumber = `${prefix}${String(nextNumber++).padStart(4, "0")}`;
+    }
+
     const totalBill = Number(s.totalTermBill) || 0;
-
-    const student = await prisma.student.upsert({
-      where: { regNumber },
-      update: {
-        fullName: s.fullName.trim(),
-        class: s.class?.trim() || "",
-        gender: s.gender || "Male",
-        parentName: s.parentName?.trim() || "Parent/Guardian",
-        parentPhone: s.parentPhone?.trim() || "",
-        parentEmail: s.parentEmail?.trim() || null,
-        totalTermBill: totalBill,
-      },
-      create: {
-        regNumber,
-        fullName: s.fullName.trim(),
-        class: s.class?.trim() || "",
-        gender: s.gender || "Male",
-        parentName: s.parentName?.trim() || "Parent/Guardian",
-        parentPhone: s.parentPhone?.trim() || "",
-        parentEmail: s.parentEmail?.trim() || null,
-        totalTermBill: totalBill,
-        totalPaid: 0,
-        balanceRemaining: totalBill,
-        status: "UNPAID",
-      },
-    });
-
-    created.push(formatStudent(student));
+    try {
+      const student = await prisma.student.create({
+        data: {
+          regNumber,
+          fullName,
+          class: s.class?.trim() || "",
+          gender: s.gender || "Male",
+          parentName: s.parentName?.trim() || "Parent/Guardian",
+          parentPhone: s.parentPhone?.trim() || "",
+          parentEmail: s.parentEmail?.trim() || null,
+          totalTermBill: totalBill,
+          totalPaid: 0,
+          balanceRemaining: totalBill,
+          status: "UNPAID",
+        },
+      });
+      taken.set(regNumber.toUpperCase(), fullName);
+      created.push(formatStudent(student));
+    } catch (err) {
+      // Taken by a concurrent enrollment after the lookup above
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+        skipped.push({ regNumber, fullName, reason: `Reg number ${regNumber} is already in use.` });
+        continue;
+      }
+      throw err;
+    }
   }
 
-  await prisma.auditLog.create({
-    data: {
-      action: "STUDENTS_BULK_IMPORTED",
-      performedBy: "Accounts Staff",
-      details: JSON.stringify({ count: created.length }),
-    },
-  });
+  if (created.length > 0) {
+    await prisma.auditLog.create({
+      data: {
+        action: "STUDENTS_BULK_IMPORTED",
+        performedBy: "Accounts Staff",
+        details: JSON.stringify({ count: created.length, skipped: skipped.length }),
+      },
+    });
+  }
 
-  return created;
+  return { created, skipped };
 }
 
 export async function updateStudent(
