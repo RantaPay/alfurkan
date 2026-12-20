@@ -1,5 +1,5 @@
 "use client";
-import { OTHER_FEE_OPTIONS, PRESET_FEE_OPTIONS, STANDARD_FEE_OPTIONS } from "@/features/receipts/fee-options";
+import { OTHER_FEE_OPTIONS, PRESET_FEE_OPTIONS, STANDARD_FEE_OPTIONS, visibleStandardOptions } from "@/features/receipts/fee-options";
 import { balanceLabel, lineCharge } from "@/lib/student-account";
 import { useReceiptForm } from "@/features/receipts/useReceiptForm";
 import { formatNaira } from "@/lib/utils";
@@ -7,9 +7,9 @@ import {
   Plus,
   Trash2
 } from "lucide-react";
-type Props = { form: Pick<ReturnType<typeof useReceiptForm>, "searchQuery" | "setSearchQuery" | "selectedStudent" | "depositorName" | "setDepositorName" | "isExternalPayer" | "setIsExternalPayer" | "externalPayerName" | "setExternalPayerName" | "items" | "setItems" | "lineContext" | "openingDebt" | "totalAmount" | "handleAddItem" | "handleRemoveItem" | "handleUpdateItemAmount"> };
+type Props = { form: Pick<ReturnType<typeof useReceiptForm>, "searchQuery" | "setSearchQuery" | "selectedStudent" | "depositorName" | "setDepositorName" | "isExternalPayer" | "setIsExternalPayer" | "externalPayerName" | "setExternalPayerName" | "items" | "setItems" | "lineContext" | "openingDebt" | "textbookStreams" | "totalAmount" | "handleAddItem" | "handleRemoveItem" | "handleUpdateItemAmount"> };
 export function ReceiptItemsSection({ form }: Props) {
-  const { searchQuery, setSearchQuery, selectedStudent, depositorName, setDepositorName, isExternalPayer, setIsExternalPayer, externalPayerName, setExternalPayerName, items, setItems, lineContext, openingDebt, totalAmount, handleAddItem, handleRemoveItem, handleUpdateItemAmount } = form;
+  const { searchQuery, setSearchQuery, selectedStudent, depositorName, setDepositorName, isExternalPayer, setIsExternalPayer, externalPayerName, setExternalPayerName, items, setItems, lineContext, openingDebt, textbookStreams, totalAmount, handleAddItem, handleRemoveItem, handleUpdateItemAmount } = form;
   return (<>
     {/* STEP 2: Itemized Fee Categories */}
     <div>
@@ -32,20 +32,27 @@ export function ReceiptItemsSection({ form }: Props) {
           >
             + Notebook
           </button>
-          <button
-            type="button"
-            onClick={() => handleAddItem("Books", "Textbooks", 0)}
-            className="px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
-          >
-            + Textbooks
-          </button>
-          <button
-            type="button"
-            onClick={() => handleAddItem("Uniform", "School Uniform", 0)}
-            className="px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
-          >
-            + Uniform
-          </button>
+          {/* Arts and Science textbooks only where their prices differ (SS 1 on the school's list). */}
+          {(textbookStreams ? ["Textbooks (Arts)", "Textbooks (Science)"] : ["Textbooks"]).map((name) => (
+            <button
+              key={name}
+              type="button"
+              onClick={() => handleAddItem("Books", name, 0)}
+              className="px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+            >
+              + {name}
+            </button>
+          ))}
+          {["Uniform (Male)", "Uniform (Female)"].map((name) => (
+            <button
+              key={name}
+              type="button"
+              onClick={() => handleAddItem("Uniform", name, 0)}
+              className="px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+            >
+              + {name}
+            </button>
+          ))}
           <button
             type="button"
             onClick={() => handleAddItem("PTA", "Sport Wears", 0)}
@@ -121,7 +128,7 @@ export function ReceiptItemsSection({ form }: Props) {
                       }`}
                   >
                     <option value="">-- Select Standard Fee --</option>
-                    {STANDARD_FEE_OPTIONS.map((opt) => (
+                    {visibleStandardOptions(textbookStreams, item.name).map((opt) => (
                       <option key={opt.name} value={opt.name}>
                         {opt.label}
                       </option>

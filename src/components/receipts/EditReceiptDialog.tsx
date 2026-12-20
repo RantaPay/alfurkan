@@ -1,7 +1,7 @@
 "use client";
 
 import { Dialog } from "@/components/ui/dialog";
-import { OTHER_FEE_OPTIONS, PRESET_FEE_OPTIONS, STANDARD_FEE_OPTIONS } from "@/features/receipts/fee-options";
+import { OTHER_FEE_OPTIONS, PRESET_FEE_OPTIONS, STANDARD_FEE_OPTIONS, visibleStandardOptions } from "@/features/receipts/fee-options";
 
 import { loadJson } from "@/lib/api";
 import type { BankAccountConfig, Receipt, ReceiptItem } from "@/lib/types";
@@ -95,7 +95,7 @@ export function EditReceiptDialog({ receipt, onClose, onSaved }: { receipt: Rece
                     className="mt-1 h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800"
                   >
                     <option value="">-- Select Standard Fee --</option>
-                    {STANDARD_FEE_OPTIONS.map((option) => <option key={option.name} value={option.name}>{option.label}</option>)}
+                    {visibleStandardOptions(null, item.name).map((option) => <option key={option.name} value={option.name}>{option.label}</option>)}
                   </select>
                 </label>
                 <label className="text-xs font-semibold text-amber-800">

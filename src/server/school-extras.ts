@@ -1,6 +1,6 @@
 import { readStoredExamFees } from "@/lib/exam-fees";
 import { prisma } from "@/lib/prisma";
-import { readOpeningDebts, readStoredItemFees, type OpeningDebt } from "@/lib/student-account";
+import { readOpeningDebts, readStoredItemPrices, type ItemPriceRow, type OpeningDebt } from "@/lib/student-account";
 import type { Prisma } from "@prisma/client";
 
 /**
@@ -18,7 +18,7 @@ export interface StaffAccessConfig {
 
 export interface SchoolExtras {
   examFees: Record<string, number>;
-  itemFees: Record<string, number>;
+  itemPrices: ItemPriceRow[];
   openingDebts: Record<string, OpeningDebt>;
   staffAccess: StaffAccessConfig;
 }
@@ -55,7 +55,7 @@ export function readExtras(json: string | null | undefined): SchoolExtras {
   const stored = parseObject(json);
   return {
     examFees: readStoredExamFees(stored._examFees),
-    itemFees: readStoredItemFees(stored._itemFees),
+    itemPrices: readStoredItemPrices(stored._itemPrices),
     openingDebts: readOpeningDebts(stored._openingDebts),
     staffAccess: readStaffAccess(stored._staffAccess),
   };

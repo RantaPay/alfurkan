@@ -35,7 +35,7 @@ export function accountSettings(school: SchoolRow): AccountSettings {
   return {
     feeStructure,
     concessions,
-    prices: { examFees: extras.examFees, itemFees: extras.itemFees },
+    prices: { examFees: extras.examFees, itemPrices: extras.itemPrices },
     openingDebts: extras.openingDebts,
     activeTerm: isTermPeriod(school?.currentTerm) ? school.currentTerm : "1st Term",
     session: cleanSession(school?.currentSession || "2026/2027 Session"),

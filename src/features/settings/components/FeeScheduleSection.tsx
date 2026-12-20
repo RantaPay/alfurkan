@@ -3,7 +3,7 @@ import { ConcessionsSection } from "@/features/settings/components/ConcessionsSe
 import { FeeHistorySection } from "@/features/settings/components/FeeHistorySection";
 
 import { DEFAULT_EXAM_FEES } from "@/lib/exam-fees";
-import { DEFAULT_ITEM_FEES } from "@/lib/student-account";
+import { ITEM_PRICE_GROUPS, readStoredItemPrices } from "@/lib/student-account";
 import { useSettingsForm } from "@/features/settings/useSettingsForm";
 import {
   Calendar,
@@ -13,9 +13,9 @@ import {
   Save,
   Trash2
 } from "lucide-react";
-type Props = { form: Pick<ReturnType<typeof useSettingsForm>, "activeTab" | "school" | "setSchool" | "feeRevisionNote" | "setFeeRevisionNote" | "setSelectedHistorySnapshot" | "setIsSnapshotModalOpen" | "savingFees" | "savingExamFees" | "savingItemFees" | "savingConcessions" | "handleFeeChange" | "handleExamFeeChange" | "handleItemFeeChange" | "handleSaveItemFees" | "handleAddClassLevel" | "handleRemoveClassLevel" | "handleLoadAllSchoolClasses" | "handleSaveFeeSchedule" | "handleSaveExamFees" | "handleSaveConcessions" | "handleRestoreSnapshot"> };
+type Props = { form: Pick<ReturnType<typeof useSettingsForm>, "activeTab" | "school" | "setSchool" | "feeRevisionNote" | "setFeeRevisionNote" | "setSelectedHistorySnapshot" | "setIsSnapshotModalOpen" | "savingFees" | "savingExamFees" | "savingItemFees" | "savingConcessions" | "handleFeeChange" | "handleExamFeeChange" | "handleItemPriceChange" | "handleSaveItemFees" | "handleAddClassLevel" | "handleRemoveClassLevel" | "handleLoadAllSchoolClasses" | "handleSaveFeeSchedule" | "handleSaveExamFees" | "handleSaveConcessions" | "handleRestoreSnapshot"> };
 export function FeeScheduleSection({ form }: Props) {
-  const { activeTab, school, setSchool, feeRevisionNote, setFeeRevisionNote, savingFees, savingExamFees, savingItemFees, handleFeeChange, handleExamFeeChange, handleItemFeeChange, handleSaveItemFees, handleAddClassLevel, handleRemoveClassLevel, handleLoadAllSchoolClasses, handleSaveFeeSchedule, handleSaveExamFees } = form;
+  const { activeTab, school, setSchool, feeRevisionNote, setFeeRevisionNote, savingFees, savingExamFees, savingItemFees, handleFeeChange, handleExamFeeChange, handleItemPriceChange, handleSaveItemFees, handleAddClassLevel, handleRemoveClassLevel, handleLoadAllSchoolClasses, handleSaveFeeSchedule, handleSaveExamFees } = form;
   return (<>
     {/* TAB 4: Class Fee Schedule */}
     {activeTab === "fees" && (
@@ -105,28 +105,51 @@ export function FeeScheduleSection({ form }: Props) {
             <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-semibold text-slate-900">Books, uniform &amp; sport wears</h3>
-                <p className="text-xs text-slate-500">Fixed prices, once per session. A student owes an item only after paying part of it: the rest stays as their balance until it is cleared.</p>
+                <p className="text-xs text-slate-500">Prices by class, once per session. The cashier picks Arts/Science or Male/Female on the receipt. A student owes an item only after paying part of it: the rest stays as their balance until it is cleared.</p>
               </div>
               <button type="button" onClick={handleSaveItemFees} disabled={savingItemFees} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#075E54] px-3 text-xs font-bold text-white disabled:opacity-50">
                 <Save className="h-3.5 w-3.5" />
                 {savingItemFees ? "Saving" : "Save item prices"}
               </button>
             </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
-              {Object.keys(DEFAULT_ITEM_FEES).map((name) => (
-                <label key={name} className="text-xs font-semibold text-slate-600">
-                  {name}
-                  <input
-                    aria-label={`${name} price`}
-                    type="number"
-                    min="0"
-                    value={school.itemFees?.[name] ?? DEFAULT_ITEM_FEES[name]}
-                    onChange={(event) => handleItemFeeChange(name, Number(event.target.value) || 0)}
-                    className="mt-1 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-bold text-slate-900"
-                  />
-                </label>
-              ))}
+            <div className="overflow-x-auto rounded-lg border border-slate-200">
+              <table className="w-full min-w-[44rem] text-left text-xs">
+                <thead>
+                  <tr className="bg-slate-50 text-slate-600 font-semibold">
+                    <th className="py-2 px-3">Class</th>
+                    <th className="py-2 px-2">Textbooks (Arts)</th>
+                    <th className="py-2 px-2">Textbooks (Science)</th>
+                    <th className="py-2 px-2">Notebook</th>
+                    <th className="py-2 px-2">Uniform (Male)</th>
+                    <th className="py-2 px-2">Uniform (Female)</th>
+                    <th className="py-2 px-2">Sport Wears</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {readStoredItemPrices(school.itemPrices).map((row) => {
+                    const label = ITEM_PRICE_GROUPS.find((group) => group.id === row.group)?.label || row.group;
+                    return (
+                      <tr key={row.group}>
+                        <td className="py-1.5 px-3 font-semibold text-slate-800 whitespace-nowrap">{label}</td>
+                        {(["textbooksArts", "textbooksScience", "notebook", "uniformMale", "uniformFemale", "sportWears"] as const).map((field) => (
+                          <td key={field} className="py-1.5 px-2">
+                            <input
+                              aria-label={`${label} ${field}`}
+                              type="number"
+                              min="0"
+                              value={row[field]}
+                              onChange={(event) => handleItemPriceChange(row.group, field, Math.max(0, Number(event.target.value) || 0))}
+                              className="h-9 w-24 rounded-lg border border-slate-200 bg-white px-2 text-sm font-bold text-slate-900"
+                            />
+                          </td>
+                        ))}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
+            <p className="mt-2 text-[11px] text-slate-500">When Arts and Science cost the same for a class, the receipt shows a single Textbooks option for it.</p>
           </div>
 
           <div className="rounded-lg border border-slate-200 bg-white p-4">
@@ -197,7 +220,8 @@ export function FeeScheduleSection({ form }: Props) {
                 <tr className="bg-slate-50 text-slate-700 font-semibold border-b border-slate-200">
                   <th className="py-3 px-3.5">Class Level</th>
                   <th className="py-3 px-3">Tuition Fee (₦)</th>
-                  <th className="py-3 px-3">Notebook / Textbooks (₦)</th>
+                  <th className="py-3 px-3">Textbooks (₦)</th>
+                  <th className="py-3 px-3">Notebook (₦)</th>
                   <th className="py-3 px-3">Uniform (₦)</th>
                   <th className="py-3 px-3">Sport Wears (₦)</th>
                   <th className="py-3 px-3.5 text-right font-semibold text-emerald-900 bg-emerald-50/70">
@@ -228,9 +252,21 @@ export function FeeScheduleSection({ form }: Props) {
                     <td className="py-2.5 px-3">
                       <input
                         type="number"
-                        value={fee.booksFee}
+                        aria-label={`${fee.classLevel} textbooks`}
+                        value={fee.textbooksFee ?? fee.booksFee}
                         onChange={(e) =>
-                          handleFeeChange(idx, "booksFee", Number(e.target.value) || 0)
+                          handleFeeChange(idx, "textbooksFee", Number(e.target.value) || 0)
+                        }
+                        className="w-24 h-9 px-2.5 rounded-lg border border-slate-200 font-bold text-slate-900 text-xs focus:ring-2 focus:ring-[#075E54] focus:outline-none"
+                      />
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <input
+                        type="number"
+                        aria-label={`${fee.classLevel} notebook`}
+                        value={fee.notebookFee ?? 0}
+                        onChange={(e) =>
+                          handleFeeChange(idx, "notebookFee", Number(e.target.value) || 0)
                         }
                         className="w-24 h-9 px-2.5 rounded-lg border border-slate-200 font-bold text-slate-900 text-xs focus:ring-2 focus:ring-[#075E54] focus:outline-none"
                       />

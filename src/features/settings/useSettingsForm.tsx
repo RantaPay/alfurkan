@@ -4,7 +4,7 @@ import { useConfirmation } from "@/components/ui/confirmation";
 import { loadJson } from "@/lib/api";
 import { useAuth, type StaffPermission } from "@/lib/auth-context";
 import { DEFAULT_EXAM_FEES } from "@/lib/exam-fees";
-import { DEFAULT_ITEM_FEES } from "@/lib/student-account";
+import { DEFAULT_ITEM_PRICES, readStoredItemPrices, type ItemPriceRow } from "@/lib/student-account";
 import { DEFAULT_CONCESSIONS } from "@/lib/student-importer";
 import {
   BankAccountConfig,
@@ -53,7 +53,7 @@ export function useSettingsForm() {
     feeStructure: [],
     concessions: DEFAULT_CONCESSIONS,
     examFees: { ...DEFAULT_EXAM_FEES },
-    itemFees: { ...DEFAULT_ITEM_FEES },
+    itemPrices: DEFAULT_ITEM_PRICES,
   });
 
   // Staff users state
@@ -304,6 +304,12 @@ export function useSettingsForm() {
   ) => {
     const list = [...(school.feeStructure || [])];
     const target = { ...list[classIndex], [field]: val };
+    if (field === "textbooksFee" || field === "notebookFee") {
+      // The combined books figure stays in step: school fees are worked out from it.
+      target.textbooksFee = target.textbooksFee ?? target.booksFee ?? 0;
+      target.notebookFee = target.notebookFee ?? 0;
+      target.booksFee = (target.textbooksFee || 0) + (target.notebookFee || 0);
+    }
     const sportsWear = target.sportsWearFee ?? target.ptaLevy ?? 0;
     target.totalBill =
       (target.tuitionFee || 0) +
@@ -325,6 +331,8 @@ export function useSettingsForm() {
       classLevel: levelName,
       tuitionFee: 0,
       booksFee: 0,
+      textbooksFee: 0,
+      notebookFee: 0,
       uniformFee: 0,
       sportsWearFee: 0,
       totalBill: 0,
@@ -361,6 +369,8 @@ export function useSettingsForm() {
               classLevel,
               tuitionFee: 0,
               booksFee: 0,
+              textbooksFee: 0,
+              notebookFee: 0,
               uniformFee: 0,
               sportsWearFee: 0,
               totalBill: 0,
@@ -433,8 +443,11 @@ export function useSettingsForm() {
     }
   };
 
-  const handleItemFeeChange = (name: string, amount: number) => {
-    setSchool({ ...school, itemFees: { ...DEFAULT_ITEM_FEES, ...(school.itemFees || {}), [name]: amount } });
+  const handleItemPriceChange = (group: string, field: keyof Omit<ItemPriceRow, "group">, amount: number) => {
+    setSchool({
+      ...school,
+      itemPrices: readStoredItemPrices(school.itemPrices).map((row) => row.group === group ? { ...row, [field]: amount } : row),
+    });
   };
 
   const handleSaveItemFees = async () => {
@@ -444,7 +457,7 @@ export function useSettingsForm() {
       const res = await fetch("/api/settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ itemFees: { ...DEFAULT_ITEM_FEES, ...(school.itemFees || {}) } }),
+        body: JSON.stringify({ itemPrices: readStoredItemPrices(school.itemPrices) }),
       });
       const data = await res.json();
       if (data.success && data.school) {
@@ -641,5 +654,5 @@ export function useSettingsForm() {
   };
 
 
-  return { isSuperAdmin, canEditSettings, currentUserId: user?.id || "", savingItemFees, savingPermissionFor, handleItemFeeChange, handleSaveItemFees, handleTogglePermission, loadError, reloadSettings, confirmation, errorMessage, activeTab, setActiveTab, school, setSchool, staffUsers, loading, saving, savedSuccess, statusMessage, isBankModalOpen, setIsBankModalOpen, editingBankIndex, bankModalData, setBankModalData, isStaffModalOpen, setIsStaffModalOpen, staffModalData, setStaffModalData, isResetPasswordModalOpen, setIsResetPasswordModalOpen, resetTargetUser, newPasswordInput, setNewPasswordInput, isSavingPassword, feeRevisionNote, setFeeRevisionNote, selectedHistorySnapshot, setSelectedHistorySnapshot, isSnapshotModalOpen, setIsSnapshotModalOpen, savingFees, savingExamFees, savingConcessions, handleExamFeeChange, handleSaveExamFees, syncSchoolToDb, handleLogoUpload, handleSaveSettings, handleOpenAddBank, handleOpenEditBank, handleSaveBankModal, handleDeleteBank, handleSetDefaultBank, handleFeeChange, handleAddClassLevel, handleRemoveClassLevel, handleLoadAllSchoolClasses, handleSaveFeeSchedule, handleSaveConcessions, handleRestoreSnapshot, handleOpenAddStaff, handleSaveStaff, handleOpenResetPassword, handleSaveResetPassword, handleDeleteStaff };
+  return { isSuperAdmin, canEditSettings, currentUserId: user?.id || "", savingItemFees, savingPermissionFor, handleItemPriceChange, handleSaveItemFees, handleTogglePermission, loadError, reloadSettings, confirmation, errorMessage, activeTab, setActiveTab, school, setSchool, staffUsers, loading, saving, savedSuccess, statusMessage, isBankModalOpen, setIsBankModalOpen, editingBankIndex, bankModalData, setBankModalData, isStaffModalOpen, setIsStaffModalOpen, staffModalData, setStaffModalData, isResetPasswordModalOpen, setIsResetPasswordModalOpen, resetTargetUser, newPasswordInput, setNewPasswordInput, isSavingPassword, feeRevisionNote, setFeeRevisionNote, selectedHistorySnapshot, setSelectedHistorySnapshot, isSnapshotModalOpen, setIsSnapshotModalOpen, savingFees, savingExamFees, savingConcessions, handleExamFeeChange, handleSaveExamFees, syncSchoolToDb, handleLogoUpload, handleSaveSettings, handleOpenAddBank, handleOpenEditBank, handleSaveBankModal, handleDeleteBank, handleSetDefaultBank, handleFeeChange, handleAddClassLevel, handleRemoveClassLevel, handleLoadAllSchoolClasses, handleSaveFeeSchedule, handleSaveConcessions, handleRestoreSnapshot, handleOpenAddStaff, handleSaveStaff, handleOpenResetPassword, handleSaveResetPassword, handleDeleteStaff };
 }

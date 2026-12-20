@@ -152,6 +152,7 @@ function receiptLineData(
     debtReceipts: ReceiptRow[];
     settings: ReturnType<typeof accountSettings>;
     studentId?: string;
+    className?: string | null;
   }
 ) {
   return allocatedItems.map((item, index) => {
@@ -163,6 +164,7 @@ function receiptLineData(
         earlierLines: allocatedItems.slice(0, index),
         prices: context.settings.prices,
         openingDebt: context.studentId ? context.settings.openingDebts[context.studentId] : null,
+        className: context.className,
       })
       : null;
     const tuitionCharge = !charge && context.hasStudent && item.category === "Tuition"
@@ -419,6 +421,7 @@ export async function createReceipt(input: CreateReceiptInput): Promise<Receipt>
       debtReceipts: studentReceipts,
       settings,
       studentId: student?.id,
+      className: student?.class,
     });
 
     // 5. Create Receipt in PostgreSQL
@@ -588,6 +591,7 @@ export async function updateReceipt(receiptId: string, input: {
             debtReceipts: earlierAll,
             settings,
             studentId: student?.id,
+            className: student?.class,
           }),
         },
       },

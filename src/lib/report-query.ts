@@ -112,7 +112,11 @@ export const STANDARD_FEE_FILTERS = [
   "School Fees",
   "Notebook",
   "Textbooks",
+  "Textbooks (Arts)",
+  "Textbooks (Science)",
   "School Uniform",
+  "Uniform (Male)",
+  "Uniform (Female)",
   "Sport Wears",
   "WAEC SSCE",
   "NECO SSCE",
@@ -226,7 +230,7 @@ function statusMatches(filter: string, status: PaymentStatus, bill: number): boo
 
 export function buildAccountReport(
   students: ReportStudentSource[],
-  school: Omit<Pick<SchoolProfile, "currentTerm" | "currentSession" | "feeStructure" | "concessions" | "bankAccounts" | "examFees" | "itemFees">, "concessions"> & {
+  school: Omit<Pick<SchoolProfile, "currentTerm" | "currentSession" | "feeStructure" | "concessions" | "bankAccounts" | "examFees" | "itemPrices">, "concessions"> & {
     concessions?: Partial<ConcessionCategoryConfig>;
   },
   query: ReportQuery,
@@ -280,7 +284,7 @@ export function buildAccountReport(
       period: ledgerPeriod,
       activeTerm,
       className: student.className,
-      prices: { examFees: school.examFees, itemFees: school.itemFees },
+      prices: { examFees: school.examFees, itemPrices: school.itemPrices },
       openingDebt: openingDebts[student.id],
     });
     if (!statusMatches(status, ledger.status, ledger.totalBill)) continue;

@@ -342,7 +342,8 @@ export function SettingsDialogs({ form }: Props) {
                   <tr className="bg-slate-50 text-slate-700 font-semibold border-b border-slate-200">
                     <th className="py-2.5 px-3">Class Level</th>
                     <th className="py-2.5 px-3 text-right">Tuition</th>
-                    <th className="py-2.5 px-3 text-right">Notebook/Textbooks</th>
+                    <th className="py-2.5 px-3 text-right">Textbooks</th>
+                    <th className="py-2.5 px-3 text-right">Notebook</th>
                     <th className="py-2.5 px-3 text-right">Uniform</th>
                     <th className="py-2.5 px-3 text-right">Sport Wears</th>
                     <th className="py-2.5 px-3 text-right font-semibold text-emerald-900 bg-emerald-50/70">Total Bill</th>
@@ -353,7 +354,8 @@ export function SettingsDialogs({ form }: Props) {
                     <tr key={row.classLevel} className="hover:bg-slate-50/50">
                       <td className="py-2 px-3 font-semibold text-slate-900">{row.classLevel}</td>
                       <td className="py-2 px-3 text-right font-mono">₦{row.tuitionFee.toLocaleString()}</td>
-                      <td className="py-2 px-3 text-right font-mono">₦{row.booksFee.toLocaleString()}</td>
+                      <td className="py-2 px-3 text-right font-mono">₦{(row.textbooksFee ?? row.booksFee ?? 0).toLocaleString()}</td>
+                      <td className="py-2 px-3 text-right font-mono">₦{(row.notebookFee ?? 0).toLocaleString()}</td>
                       <td className="py-2 px-3 text-right font-mono">₦{row.uniformFee.toLocaleString()}</td>
                       <td className="py-2 px-3 text-right font-mono">₦{(row.sportsWearFee ?? row.ptaLevy ?? 0).toLocaleString()}</td>
                       <td className="py-2 px-3 text-right font-mono font-semibold text-emerald-800 bg-emerald-50/70">

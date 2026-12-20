@@ -5,7 +5,7 @@ import { isPaymentPeriod, type PaymentPeriod } from "@/lib/fee-ledger";
 import { allocatePeriodItems, isTermPeriod, type TermPeriod } from "@/lib/payment-period";
 import { getStudentFeeObligations } from "@/lib/student-importer";
 import { DEFAULT_EXAM_FEES } from "@/lib/exam-fees";
-import { DEFAULT_ITEM_FEES, overpaidLines, schoolFeeObligations, studentAccount, type OpeningDebt } from "@/lib/student-account";
+import { DEFAULT_ITEM_PRICES, overpaidLines, schoolFeeObligations, studentAccount, textbooksHaveStreams, type ItemPriceRow, type OpeningDebt } from "@/lib/student-account";
 import { ClassFeeConfig, ConcessionCategoryConfig, FeeCategory, Receipt, ReceiptItem, Student } from "@/lib/types";
 import confetti from "canvas-confetti";
 import { loadJson } from "@/lib/api";
@@ -86,7 +86,7 @@ export function useReceiptForm({
   >([]);
   const [feeStructure, setFeeStructure] = useState<ClassFeeConfig[]>([]);
   const [examFees, setExamFees] = useState<Record<string, number>>({ ...DEFAULT_EXAM_FEES });
-  const [itemFees, setItemFees] = useState<Record<string, number>>({ ...DEFAULT_ITEM_FEES });
+  const [itemPrices, setItemPrices] = useState<ItemPriceRow[]>(DEFAULT_ITEM_PRICES);
   // Lines that pay more than is left on an item or debt, shown for confirmation before issuing.
   const [overpayWarning, setOverpayWarning] = useState<{ name: string; amount: number; remaining: number }[] | null>(null);
   const [concessions, setConcessions] = useState<ConcessionCategoryConfig | undefined>(undefined);
@@ -113,7 +113,7 @@ export function useReceiptForm({
             }
             setConcessions(d.school?.concessions);
             setExamFees({ ...DEFAULT_EXAM_FEES, ...(d.school?.examFees || {}) });
-            setItemFees({ ...DEFAULT_ITEM_FEES, ...(d.school?.itemFees || {}) });
+            if (Array.isArray(d.school?.itemPrices)) setItemPrices(d.school.itemPrices);
             setActiveTerm(isTermPeriod(d.school?.currentTerm) ? d.school.currentTerm : "1st Term");
             setPaymentPeriod(isPaymentPeriod(d.school?.currentTerm) ? d.school.currentTerm : "1st Term");
             setActiveSession((d.school?.currentSession || "").replace(/\bAcademic\s*/gi, "").trim());
@@ -164,7 +164,9 @@ export function useReceiptForm({
   const openingDebt: OpeningDebt | null = selectedStudent?.openingDebt
     ? { amount: selectedStudent.openingDebt }
     : null;
-  const prices = { examFees, itemFees };
+  const prices = { examFees, itemPrices };
+  // SS 1 (on the school's list) has different Arts and Science textbook prices, so both options show.
+  const textbookStreams = textbooksHaveStreams(selectedStudent?.class, itemPrices);
 
   // Preview the same allocation and balances the server will save.
   const obligations = selectedStudent
@@ -195,7 +197,7 @@ export function useReceiptForm({
     ...currentAccount.items.filter((item) => item.balance > 0).map((item) => ({ name: item.name, balance: item.balance })),
     ...(currentAccount.debt && currentAccount.debt.balance > 0 ? [{ name: "Previous Term Debt", balance: currentAccount.debt.balance }] : []),
   ];
-  const lineContext = { sessionReceipts: priorReceipts, debtReceipts, prices, openingDebt };
+  const lineContext = { sessionReceipts: priorReceipts, debtReceipts, prices, openingDebt, className: selectedStudent?.class };
 
   const handleAddItem = (category: FeeCategory, defaultName: string, defaultAmount: number) => {
     setOverpayWarning(null);
@@ -358,5 +360,5 @@ export function useReceiptForm({
   };
 
 
-  return { itemFees, openingDebt, debtReceipts, lineContext, outstandingItems, currentAccount, overpayWarning, setOverpayWarning, searchQuery, setSearchQuery, searchResults, searchError, isSearching, selectedStudent, setSelectedStudent, depositorName, setDepositorName, depositorPhone, setDepositorPhone, isExternalPayer, setIsExternalPayer, externalPayerName, setExternalPayerName, externalCategory, setExternalCategory, paymentMethod, setPaymentMethod, receivingBank, setReceivingBank, receivingDate, setReceivingDate, bankReference, setBankReference, notes, setNotes, isSubmitting, errorMessage, detectedDuplicate, setDetectedDuplicate, isCheckingDuplicate, items, setItems, examFees, priorReceipts, configuredBanks, activeTerm, activeSession, paymentPeriod, setPaymentPeriod, totalAmount, isLedgerReady, obligations, projectedLedger, studentTotalBill, currentAllocatedTotal, currentBalance, projectedBalance, willBeFull, handleAddItem, handleRemoveItem, handleUpdateItemAmount, handleSubmit, isOpen, onClose };
+  return { itemPrices, textbookStreams, openingDebt, debtReceipts, lineContext, outstandingItems, currentAccount, overpayWarning, setOverpayWarning, searchQuery, setSearchQuery, searchResults, searchError, isSearching, selectedStudent, setSelectedStudent, depositorName, setDepositorName, depositorPhone, setDepositorPhone, isExternalPayer, setIsExternalPayer, externalPayerName, setExternalPayerName, externalCategory, setExternalCategory, paymentMethod, setPaymentMethod, receivingBank, setReceivingBank, receivingDate, setReceivingDate, bankReference, setBankReference, notes, setNotes, isSubmitting, errorMessage, detectedDuplicate, setDetectedDuplicate, isCheckingDuplicate, items, setItems, examFees, priorReceipts, configuredBanks, activeTerm, activeSession, paymentPeriod, setPaymentPeriod, totalAmount, isLedgerReady, obligations, projectedLedger, studentTotalBill, currentAllocatedTotal, currentBalance, projectedBalance, willBeFull, handleAddItem, handleRemoveItem, handleUpdateItemAmount, handleSubmit, isOpen, onClose };
 }

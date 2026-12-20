@@ -1,6 +1,6 @@
 import { readStoredExamFees } from "@/lib/exam-fees";
 import { prisma } from "@/lib/prisma";
-import { readStoredItemFees } from "@/lib/student-account";
+import { readStoredItemPrices } from "@/lib/student-account";
 import { getBillForClass } from "@/lib/student-importer";
 import {
   FeeScheduleHistoryEntry,
@@ -37,7 +37,9 @@ export async function updateSchoolProfile(
   operator?: string
 ): Promise<SchoolProfile> {
   const previousSchool = await prisma.schoolProfile.findUnique({ where: { id: "default" } });
-  const { bankAccounts, feeStructure, feeScheduleHistory, feeRevisionNote, concessions, examFees, itemFees, ...rest } = updates;
+  const { bankAccounts, feeStructure, feeScheduleHistory, feeRevisionNote, concessions, examFees, itemPrices, ...rest } = updates;
+  // Older pages may still send the flat prices; they are no longer used.
+  delete (rest as Record<string, unknown>).itemFees;
   const prismaData: any = { ...rest };
   // Concession rates and the settings stored beside them are saved below, with the row locked.
   delete prismaData.concessionsJson;
@@ -101,7 +103,7 @@ export async function updateSchoolProfile(
     },
   });
 
-  const pricesChanged = examFees !== undefined || itemFees !== undefined;
+  const pricesChanged = examFees !== undefined || itemPrices !== undefined;
   if (concessions !== undefined || pricesChanged) {
     await updateStoredExtras((stored) => {
       const rates = concessions !== undefined
@@ -112,7 +114,7 @@ export async function updateSchoolProfile(
         ...rates,
         ...extras,
         _examFees: examFees !== undefined ? readStoredExamFees(examFees) : readStoredExamFees(stored._examFees),
-        _itemFees: itemFees !== undefined ? readStoredItemFees(itemFees) : readStoredItemFees(stored._itemFees),
+        _itemPrices: itemPrices !== undefined ? readStoredItemPrices(itemPrices) : readStoredItemPrices(stored._itemPrices),
       };
     });
     updated = (await prisma.schoolProfile.findUnique({ where: { id: "default" } })) || updated;

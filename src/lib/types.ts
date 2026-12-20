@@ -110,7 +110,9 @@ export interface BankAccountConfig {
 export interface ClassFeeConfig {
   classLevel: string; // e.g. "Basic 1", "JSS 1", "SS 1"
   tuitionFee: number;
-  booksFee: number; // Notebook / Textbooks
+  booksFee: number; // Textbooks + Notebook together (kept for the school fees calculation)
+  textbooksFee?: number;
+  notebookFee?: number;
   uniformFee: number;
   sportsWearFee: number; // Sport Wears
   ptaLevy?: number; // legacy optional
@@ -164,8 +166,16 @@ export interface SchoolProfile {
   feeScheduleHistory?: FeeScheduleHistoryEntry[];
   concessions?: ConcessionCategoryConfig;
   examFees?: Record<string, number>;
-  /** Notebook, Textbooks, School Uniform and Sport Wears prices. */
-  itemFees?: Record<string, number>;
+  /** Textbooks (Arts/Science), Notebook, Uniform (Male/Female) and Sport Wears prices for each class group. */
+  itemPrices?: {
+    group: string;
+    textbooksArts: number;
+    textbooksScience: number;
+    notebook: number;
+    uniformMale: number;
+    uniformFemale: number;
+    sportWears: number;
+  }[];
 }
 
 export interface BankReconciliationItem {

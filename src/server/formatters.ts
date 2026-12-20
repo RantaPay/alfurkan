@@ -1,5 +1,5 @@
 import { readStoredExamFees } from "@/lib/exam-fees";
-import { readStoredItemFees } from "@/lib/student-account";
+import { readStoredItemPrices } from "@/lib/student-account";
 import {
   DEFAULT_CONCESSIONS
 } from "@/lib/student-importer";
@@ -111,16 +111,22 @@ export function formatSchool(s: any): SchoolProfile {
       if (Array.isArray(parsed) && parsed.length > 0) {
         feeStructure = parsed.map((item: any) => {
           const sportsWear = Number(item.sportsWearFee ?? item.ptaLevy) || 0;
+          // Textbooks and Notebook are saved separately; older schedules only have the combined figure.
+          const split = item.textbooksFee !== undefined || item.notebookFee !== undefined;
+          const textbooks = split ? Number(item.textbooksFee) || 0 : Number(item.booksFee) || 0;
+          const notebook = split ? Number(item.notebookFee) || 0 : 0;
           return {
             classLevel: item.classLevel || "",
             tuitionFee: Number(item.tuitionFee) || 0,
-            booksFee: Number(item.booksFee) || 0,
+            booksFee: textbooks + notebook,
+            textbooksFee: textbooks,
+            notebookFee: notebook,
             uniformFee: Number(item.uniformFee) || 0,
             sportsWearFee: sportsWear,
             ptaLevy: sportsWear,
             totalBill:
               (Number(item.tuitionFee) || 0) +
-              (Number(item.booksFee) || 0) +
+              textbooks + notebook +
               (Number(item.uniformFee) || 0) +
               sportsWear,
           };
@@ -145,7 +151,7 @@ export function formatSchool(s: any): SchoolProfile {
 
   let concessions: ConcessionCategoryConfig = DEFAULT_CONCESSIONS;
   let examFees = readStoredExamFees(null);
-  let itemFees = readStoredItemFees(null);
+  let itemPrices = readStoredItemPrices(null);
   if (s.concessionsJson) {
     try {
       const parsed = JSON.parse(s.concessionsJson);
@@ -157,7 +163,7 @@ export function formatSchool(s: any): SchoolProfile {
           ...rest,
         };
         examFees = readStoredExamFees(parsed._examFees);
-        itemFees = readStoredItemFees(parsed._itemFees);
+        itemPrices = readStoredItemPrices(parsed._itemPrices);
       }
     } catch {
       // fallback
@@ -196,7 +202,7 @@ export function formatSchool(s: any): SchoolProfile {
     feeScheduleHistory,
     concessions,
     examFees,
-    itemFees,
+    itemPrices,
   };
 }
 
