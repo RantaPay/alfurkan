@@ -1,7 +1,7 @@
 "use client";
 import { Dialog } from "@/components/ui/dialog";
 
-import { loadJson } from "@/lib/offline/store";
+import { loadJson } from "@/lib/api";
 import { getBillForClass } from "@/lib/student-importer";
 import { formatNaira } from "@/lib/utils";
 import {
@@ -50,6 +50,7 @@ export function AddStudentModal({
   const [parentPhone, setParentPhone] = useState("");
   const [parentEmail, setParentEmail] = useState("");
   const [totalTermBill, setTotalTermBill] = useState(0);
+  const [openingDebt, setOpeningDebt] = useState(0);
   const [regNumber, setRegNumber] = useState("");
   const [feeStructure, setFeeStructure] = useState<any[]>([]);
 
@@ -124,6 +125,7 @@ export function AddStudentModal({
           parentPhone: parentPhone.trim() || "",
           parentEmail: parentEmail.trim() || undefined,
           totalTermBill,
+          openingDebt: openingDebt > 0 ? openingDebt : undefined,
           regNumber: regNumber.trim() || undefined,
         }),
       });
@@ -145,6 +147,7 @@ export function AddStudentModal({
   };
 
   const resetForm = () => {
+    setOpeningDebt(0);
     setFullName("");
     setParentName("");
     setParentPhone("");
@@ -320,6 +323,24 @@ export function AddStudentModal({
                   className="w-full h-11 px-3.5 rounded-xl border border-slate-300 font-mono text-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-[#075E54]"
                 />
               </div>
+            </div>
+
+            <div>
+              <label htmlFor="add-opening-debt" className="block font-bold text-slate-800 mb-1.5">
+                Existing debt (₦) <span className="text-slate-400 font-normal">(Optional)</span>
+              </label>
+              <input
+                id="add-opening-debt"
+                type="number"
+                min="0"
+                value={openingDebt || ""}
+                placeholder="0"
+                onChange={(e) => setOpeningDebt(Math.max(0, Number(e.target.value) || 0))}
+                className="w-full h-11 px-3.5 rounded-xl border border-slate-300 font-mono font-bold text-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-[#075E54]"
+              />
+              <span className="text-[11px] text-slate-500 mt-1 block">
+                Only if the student already owed money before this system. &quot;Debt (Previous Term)&quot; payments will reduce it.
+              </span>
             </div>
 
             <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-3">

@@ -3,7 +3,7 @@
 import { Dialog } from "@/components/ui/dialog";
 import { OTHER_FEE_OPTIONS, PRESET_FEE_OPTIONS, STANDARD_FEE_OPTIONS } from "@/features/receipts/fee-options";
 
-import { loadJson } from "@/lib/offline/store";
+import { loadJson } from "@/lib/api";
 import type { BankAccountConfig, Receipt, ReceiptItem } from "@/lib/types";
 import { useEffect, useState } from "react";
 

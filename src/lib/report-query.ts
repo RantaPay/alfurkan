@@ -1,6 +1,7 @@
 import { classLevelOrder, splitClassName } from "./class-placement";
 import { isPaymentPeriod, type PaymentPeriod } from "./fee-ledger";
-import { calculatePeriodFeeBalance, isTermPeriod, type TermPeriod } from "./payment-period";
+import { isTermPeriod, type TermPeriod } from "./payment-period";
+import { studentAccount, type OpeningDebt } from "./student-account";
 import { getStudentFeeObligations } from "./student-importer";
 import type { ClassFeeConfig, ConcessionCategoryConfig, PaymentStatus, ReportSummary, SchoolProfile } from "./types";
 export interface ReportReceiptSource {
@@ -225,10 +226,11 @@ function statusMatches(filter: string, status: PaymentStatus, bill: number): boo
 
 export function buildAccountReport(
   students: ReportStudentSource[],
-  school: Omit<Pick<SchoolProfile, "currentTerm" | "currentSession" | "feeStructure" | "concessions" | "bankAccounts">, "concessions"> & {
+  school: Omit<Pick<SchoolProfile, "currentTerm" | "currentSession" | "feeStructure" | "concessions" | "bankAccounts" | "examFees" | "itemFees">, "concessions"> & {
     concessions?: Partial<ConcessionCategoryConfig>;
   },
-  query: ReportQuery
+  query: ReportQuery,
+  openingDebts: Record<string, OpeningDebt> = {}
 ) {
   const activeTerm: TermPeriod = isTermPeriod(school.currentTerm) ? school.currentTerm : "1st Term";
   const requestedTerm = query.term && (query.term === "ALL" || isPaymentPeriod(query.term)) ? query.term : activeTerm;
@@ -270,7 +272,17 @@ export function buildAccountReport(
 
     const sessionReceipts = student.receipts.filter((receipt) => !receipt.isVoided && sameAcademicSession(receipt.session, session));
     const obligations = getStudentFeeObligations(student.fullName, student.className, feeStructure, concessions, student.totalTermBill || 0);
-    const ledger = calculatePeriodFeeBalance(obligations, sessionReceipts, ledgerPeriod, activeTerm, student.className);
+    // School fees for the period, plus fixed-price items started this session and any existing debt.
+    const ledger = studentAccount({
+      obligations,
+      sessionReceipts,
+      debtReceipts: student.receipts,
+      period: ledgerPeriod,
+      activeTerm,
+      className: student.className,
+      prices: { examFees: school.examFees, itemFees: school.itemFees },
+      openingDebt: openingDebts[student.id],
+    });
     if (!statusMatches(status, ledger.status, ledger.totalBill)) continue;
 
     const matchedBeforeBank = student.receipts.flatMap((receipt) => {

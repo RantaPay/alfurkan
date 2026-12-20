@@ -21,8 +21,11 @@ import {
   X
 } from "lucide-react";
 import { elementToPdfFile, shareReceiptFile, whatsappPhone } from "@/lib/share-receipt";
-import { loadJson, outboxAsReceipt, readOutbox, readSnapshot } from "@/lib/offline/store";
+import { loadJson } from "@/lib/api";
+// Offline receipts are switched off for now.
+// import { outboxAsReceipt, readOutbox, readSnapshot } from "@/lib/offline/store";
 import { returnLabel, safeReturnPath } from "@/lib/return-path";
+import { useAuth } from "@/lib/auth-context";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
@@ -66,6 +69,7 @@ export default function ReceiptViewPage() {
   const [isVoiding, setIsVoiding] = useState(false);
   const [voidSuccess, setVoidSuccess] = useState(false);
   const [isEditOpen, setIsEditOpen] = useState(false);
+  const { can } = useAuth();
 
   useEffect(() => {
     if (!id) return;
@@ -73,27 +77,14 @@ export default function ReceiptViewPage() {
       try {
         setLoading(true);
         const [recData, schoolData] = await Promise.all([
-          loadJson("/api/receipts").catch(() => ({ success: false, receipts: [] as Receipt[] })),
+          loadJson(`/api/receipts?id=${encodeURIComponent(id)}`).catch(() => ({ success: false, receipt: null as Receipt | null })),
           loadJson("/api/settings").catch(() => ({ success: false, school: null })),
         ]);
 
-        const queued = (await readOutbox()).find((entry) => entry.clientReceiptId === id);
-        const listed = recData.success ? recData.receipts : [];
-        const found = listed.find((receipt: Receipt) => receipt.id === id || receipt.id === queued?.officialId);
-        if (found) setReceipt(found);
-        else if (queued && !queued.officialId) setReceipt(outboxAsReceipt(queued));
-        else {
-          const snapshot = await readSnapshot();
-          const saved = snapshot?.receipts.find((receipt) => receipt.id === id || receipt.id === queued?.officialId);
-          if (saved) setReceipt(saved);
-          else if (queued) setReceipt(outboxAsReceipt(queued));
-          else setError("Receipt not found.");
-        }
+        // Offline receipts (outbox and saved copy) are switched off for now.
+        if (recData.success && recData.receipt) setReceipt(recData.receipt);
+        else setError("Receipt not found.");
         if (schoolData.success) setSchool(schoolData.school);
-        else {
-          const snapshot = await readSnapshot();
-          if (snapshot) setSchool(snapshot.school);
-        }
       } catch (err: any) {
         setError(err.message || "Failed to load receipt");
       } finally {
@@ -168,21 +159,22 @@ export default function ReceiptViewPage() {
 
     try {
       setIsVoiding(true);
-      if (receipt.receiptNumber.startsWith("PENDING-")) {
-        const { removeOutbox } = await import("@/lib/offline/store");
-        await removeOutbox(receipt.id);
-        setReceipt({ ...receipt, isVoided: true, voidReason: finalReason });
-        setIsVoidModalOpen(false);
-        window.dispatchEvent(new Event("alfurqan-offline"));
-        return;
-      }
+      // Offline receipts are switched off for now. A waiting offline receipt was removed here:
+      // if (receipt.receiptNumber.startsWith("PENDING-")) {
+      //   const { removeOutbox } = await import("@/lib/offline/store");
+      //   await removeOutbox(receipt.id);
+      //   setReceipt({ ...receipt, isVoided: true, voidReason: finalReason });
+      //   setIsVoidModalOpen(false);
+      //   window.dispatchEvent(new Event("alfurqan-offline"));
+      //   return;
+      // }
       const res = await fetch("/api/receipts/void", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        // The server records the signed-in staff member as the person who cancelled it.
         body: JSON.stringify({
           receiptId: receipt.id,
           reason: finalReason,
-          voidedBy: school?.accountantName || "Authorized Administrator",
         }),
       });
 
@@ -281,7 +273,7 @@ export default function ReceiptViewPage() {
                 <Share2 className="h-4 w-4" />
                 <span className="hidden sm:inline">{copied ? "Copied" : "Copy link"}</span>
               </button>
-              {!receipt.isVoided && !receipt.receiptNumber.startsWith("PENDING-") && (
+              {!receipt.isVoided && !receipt.receiptNumber.startsWith("PENDING-") && can("editReceipts") && (
                 <button
                   type="button"
                   onClick={() => setIsEditOpen(true)}
@@ -291,7 +283,7 @@ export default function ReceiptViewPage() {
                   <span>Edit</span>
                 </button>
               )}
-              {!receipt.isVoided ? (
+              {!receipt.isVoided ? (can("voidReceipts") && (
                 <button
                   type="button"
                   onClick={() => {
@@ -304,7 +296,7 @@ export default function ReceiptViewPage() {
                   <Ban className="h-4 w-4" />
                   <span>Void</span>
                 </button>
-              ) : (
+              )) : (
                 <span className="inline-flex h-9 items-center gap-1.5 px-2.5 text-sm font-semibold text-rose-700">
                   <AlertTriangle className="h-4 w-4" />
                   <span className="hidden sm:inline">Cancelled</span>

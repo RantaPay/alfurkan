@@ -1,45 +1,60 @@
 import { NextResponse } from "next/server";
-import { getStaffUsers, createStaffUser, updateStaffUser, deleteStaffUser } from "@/lib/data-store";
+import { getStaffUsers, createStaffUser, updateStaffUser, deleteStaffUser, setStaffPermissions, StaffInputError } from "@/server/staff-service";
+import { requireStaff, withAccess } from "@/server/auth";
 
-export async function GET() {
+function errorResponse(error: unknown) {
+  if (error instanceof StaffInputError) return NextResponse.json({ success: false, error: error.message }, { status: error.status });
+  return NextResponse.json({ success: false, error: error instanceof Error ? error.message : "Something went wrong." }, { status: 500 });
+}
+
+// Staff accounts and their access are managed only by the main administrator.
+export async function GET(request: Request) {
+  const user = await requireStaff(request, "superAdmin");
+  if (user instanceof NextResponse) return user;
   try {
-    const users = await getStaffUsers();
+    const users = await withAccess(await getStaffUsers());
     return NextResponse.json({ success: true, users });
-  } catch (error: any) {
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+  } catch (error) {
+    return errorResponse(error);
   }
 }
 
 export async function POST(request: Request) {
+  const user = await requireStaff(request, "superAdmin");
+  if (user instanceof NextResponse) return user;
   try {
     const body = await request.json();
-    const { id, ...data } = body;
+    const { id, permissions, ...data } = body;
+
+    if (id && Array.isArray(permissions)) {
+      const saved = await setStaffPermissions(id, permissions);
+      return NextResponse.json({ success: true, permissions: saved });
+    }
 
     if (id) {
-      // Update existing user
       const updated = await updateStaffUser(id, data);
-      return NextResponse.json({ success: true, user: updated });
-    } else {
-      // Create new user
-      if (!data.name || !data.email || !data.password) {
-        return NextResponse.json(
-          { success: false, error: "Full Name, Email Address, and Password are required." },
-          { status: 400 }
-        );
-      }
-      const created = await createStaffUser({
-        ...data,
-        role: data.role || "Admin",
-        title: data.title || "School Administrator",
-      });
-      return NextResponse.json({ success: true, user: created });
+      const [withPermissions] = await withAccess([updated]);
+      return NextResponse.json({ success: true, user: withPermissions });
     }
-  } catch (error: any) {
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+
+    if (!data.email || !data.password) {
+      return NextResponse.json(
+        { success: false, error: "Email address and password are required." },
+        { status: 400 }
+      );
+    }
+    // New staff start with no extra permissions: they can issue receipts and view records.
+    const created = await createStaffUser(data);
+    const [withPermissions] = await withAccess([created]);
+    return NextResponse.json({ success: true, user: withPermissions });
+  } catch (error) {
+    return errorResponse(error);
   }
 }
 
 export async function DELETE(request: Request) {
+  const user = await requireStaff(request, "superAdmin");
+  if (user instanceof NextResponse) return user;
   try {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get("id");
@@ -49,7 +64,7 @@ export async function DELETE(request: Request) {
 
     await deleteStaffUser(id);
     return NextResponse.json({ success: true, message: "Staff user removed successfully." });
-  } catch (error: any) {
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+  } catch (error) {
+    return errorResponse(error);
   }
 }

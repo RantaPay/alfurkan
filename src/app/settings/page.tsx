@@ -24,7 +24,7 @@ import {
 
 export default function SettingsPage() {
   const form = useSettingsForm();
-  const { activeTab, setActiveTab, school, staffUsers, loading, saving, savedSuccess, statusMessage, handleSaveSettings } = form;
+  const { activeTab, setActiveTab, school, staffUsers, loading, saving, savedSuccess, statusMessage, handleSaveSettings, canEditSettings, isSuperAdmin } = form;
   return (
     <AuthGuard>
       <SidebarLayout
@@ -52,7 +52,7 @@ export default function SettingsPage() {
               </div>
             </div>
 
-            <div className="flex items-center gap-3">
+            {canEditSettings && <div className="flex items-center gap-3">
               <button
                 type="button"
                 onClick={() => handleSaveSettings()}
@@ -62,8 +62,12 @@ export default function SettingsPage() {
                 <Save className="h-4.5 w-4.5" />
                 <span>{saving ? "Saving..." : "Save"}</span>
               </button>
-            </div>
+            </div>}
           </div>
+
+          {!canEditSettings && (
+            <InlineNotice tone="info">You can view settings, but you don&apos;t have permission to change them. Ask the main administrator if you need access.</InlineNotice>
+          )}
 
           {/* Success Banner */}
           {savedSuccess && (
@@ -115,7 +119,7 @@ export default function SettingsPage() {
               <span>Class Fee Schedule</span>
             </button>
 
-            <button
+            {isSuperAdmin && <button
               type="button"
               onClick={() => setActiveTab("staff")}
               className={`pb-3.5 px-4 font-bold text-sm sm:text-base border-b-2 transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
@@ -125,8 +129,8 @@ export default function SettingsPage() {
               }`}
             >
               <Users className="h-4.5 w-4.5" />
-              <span>Administrators ({staffUsers.length})</span>
-            </button>
+              <span>Staff &amp; access ({staffUsers.length})</span>
+            </button>}
           </div>
 
           {/* TAB CONTENT */}
@@ -134,16 +138,19 @@ export default function SettingsPage() {
             <div className="panel p-6"><LoadingRows label="Loading settings" /></div>
           ) : (
             <>
-              <SchoolIdentitySection form={form} />
+              {/* Staff without permission to change settings see them read-only. */}
+              <fieldset disabled={!canEditSettings} className="min-w-0 space-y-6">
+                <SchoolIdentitySection form={form} />
 
-<BankAccountsSection form={form} />
+                <BankAccountsSection form={form} />
 
-<FeeScheduleSection form={form} />
+                <FeeScheduleSection form={form} />
+              </fieldset>
 
-<StaffSection form={form} />
+              <StaffSection form={form} />
 
 {/* Bottom Save Bar */}
-          <div className="flex items-center justify-end pt-4 pb-12 border-t border-slate-200">
+          {canEditSettings && <div className="flex items-center justify-end pt-4 pb-12 border-t border-slate-200">
                 <button
                   type="button"
                   onClick={() => handleSaveSettings()}
@@ -153,7 +160,7 @@ export default function SettingsPage() {
                   <Save className="h-4.5 w-4.5" />
                   <span>{saving ? "Saving..." : "Save"}</span>
                 </button>
-              </div>
+              </div>}
             </>
           )}
         </main>

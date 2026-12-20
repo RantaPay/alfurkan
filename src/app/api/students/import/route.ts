@@ -2,8 +2,15 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { parseStudentWorkbook } from "@/lib/student-importer";
 import { createDatabaseBackup } from "@/lib/backup-service";
+import { requireStaff } from "@/server/auth";
+import { accountSettings, refreshStudentTotals } from "@/server/account-service";
 
 export async function POST(req: NextRequest) {
+  // Importing adds new students and updates existing ones.
+  const adder = await requireStaff(req, "addStudents");
+  if (adder instanceof NextResponse) return adder;
+  const editor = await requireStaff(req, "editStudents");
+  if (editor instanceof NextResponse) return editor;
   try {
     const formData = await req.formData();
     const file = formData.get("file") as File | null;
@@ -132,15 +139,25 @@ export async function POST(req: NextRequest) {
       totalInserted += res.count;
     }
 
-    // Execute updates
+    // Execute updates, then work out each student's totals from their receipts and the new bill.
     let totalUpdated = 0;
+    const settings = accountSettings(school);
     for (const item of toUpdate) {
       await prisma.student.update({
         where: { id: item.id },
         data: item.data,
       });
+      await refreshStudentTotals(prisma, item.id, settings);
       totalUpdated += 1;
     }
+
+    await prisma.auditLog.create({
+      data: {
+        action: "STUDENTS_SPREADSHEET_IMPORTED",
+        performedBy: adder.name,
+        details: JSON.stringify({ file: file.name, inserted: totalInserted, updated: totalUpdated }),
+      },
+    });
 
     return NextResponse.json({
       success: true,

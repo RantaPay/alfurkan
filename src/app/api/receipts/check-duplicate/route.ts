@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { findDuplicateReceipt } from "@/lib/data-store";
 import { isPaymentPeriod } from "@/lib/fee-ledger";
+import { requireStaff } from "@/server/auth";
 
 export async function POST(req: NextRequest) {
+  const user = await requireStaff(req);
+  if (user instanceof NextResponse) return user;
   try {
     const body = await req.json();
     if (body.term !== undefined && !isPaymentPeriod(body.term)) {

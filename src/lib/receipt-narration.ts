@@ -1,4 +1,4 @@
-import { canonicalExamName } from "./exam-fees";
+import { trackedFeeName } from "./student-account";
 import type { ReceiptItem } from "./types";
 
 const PREVIOUS_DEBT = /previous\s*term\s*debt|\b3t\s*debt\b/i;
@@ -68,8 +68,9 @@ export function buildReceiptNarration(input: {
       phrases.push(`payment of ${previous.term} ${previous.session}`.trim());
       continue;
     }
-    const examName = canonicalExamName(item.name || "");
-    if (examName && item.chargeBalance !== undefined) {
+    // Exams and fixed-price items (books, uniform, sport wears) say part or full payment.
+    const trackedName = trackedFeeName(item.name || "");
+    if (trackedName && item.chargeBalance !== undefined) {
       phrases.push(Number(item.chargeBalance) > 0 ? `part payment of ${item.name}` : `full payment of ${item.name}`);
       continue;
     }

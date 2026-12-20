@@ -1,8 +1,11 @@
 import { NextResponse } from "next/server";
 import { getReportData } from "@/lib/data-store";
 import { getAccountReport } from "@/server/report-service";
+import { requireStaff } from "@/server/auth";
 
 export async function GET(request: Request) {
+  const user = await requireStaff(request);
+  if (user instanceof NextResponse) return user;
   try {
     const { searchParams } = new URL(request.url);
     if (searchParams.get("view") === "accounts") {

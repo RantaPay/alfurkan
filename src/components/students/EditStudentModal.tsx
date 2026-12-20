@@ -3,7 +3,7 @@ import { ConfirmationDialog, useConfirmation } from "@/components/ui/confirmatio
 import { Dialog } from "@/components/ui/dialog";
 import { InlineNotice } from "@/components/ui/feedback";
 
-import { loadJson } from "@/lib/offline/store";
+import { loadJson } from "@/lib/api";
 import {
   calculateStudentBill,
   DEFAULT_CONCESSIONS,
@@ -94,7 +94,9 @@ function StudentEditor({
   const [classLevel, setClassLevel] = useState(() => initialClass(student).classLevel);
   const [classArm, setClassArm] = useState(() => initialClass(student).classArm);
   const [isRepeating, setIsRepeating] = useState(!!student.isRepeating);
-  const [totalTermBill, setTotalTermBill] = useState(student.totalTermBill);
+  // The fee schedule figure on the record (school fees are worked out from it), not the total owed.
+  const [totalTermBill, setTotalTermBill] = useState(student.feeBasis ?? student.totalTermBill);
+  const [openingDebt, setOpeningDebt] = useState(student.openingDebt || 0);
   const [parentName, setParentName] = useState(student.parentName || "");
   const [parentPhone, setParentPhone] = useState(student.parentPhone || "");
   const [parentEmail, setParentEmail] = useState(student.parentEmail || "");
@@ -162,6 +164,7 @@ function StudentEditor({
           class: currentConstructedClass,
           isRepeating,
           totalTermBill: Number(totalTermBill),
+          openingDebt: Number(openingDebt) || 0,
           parentName: parentName.trim(),
           parentPhone: parentPhone.trim(),
           parentEmail: parentEmail.trim() || undefined,
@@ -408,14 +411,32 @@ function StudentEditor({
               className="w-full h-11 px-3.5 rounded-xl border border-slate-300 font-mono font-semibold text-slate-900 text-base focus:outline-none focus:ring-2 focus:ring-[#075E54]"
             />
             <div className="flex items-center justify-between text-xs text-slate-500 mt-1">
-              <span>Current Paid: {formatNaira(student.totalPaid)}</span>
+              <span>Paid: {formatNaira(student.totalPaid)}</span>
               <span>
-                New Balance:{" "}
-                <strong className="text-slate-900 font-mono">
-                  {formatNaira(Math.max(0, totalTermBill - student.totalPaid))}
-                </strong>
+                Balance now:{" "}
+                <strong className="text-slate-900 font-mono">{formatNaira(student.balanceRemaining)}</strong>
               </span>
             </div>
+            <p className="text-[11px] text-slate-500 mt-1">The balance is worked out again from the student&apos;s payments when you save.</p>
+          </div>
+
+          {/* Existing debt from before this system */}
+          <div>
+            <label htmlFor="edit-opening-debt" className="block text-xs font-semibold tracking-normal text-slate-800 mb-1.5">
+              Existing debt (₦)
+            </label>
+            <input
+              id="edit-opening-debt"
+              type="number"
+              min="0"
+              value={openingDebt || ""}
+              placeholder="0"
+              onChange={(e) => setOpeningDebt(Math.max(0, Number(e.target.value) || 0))}
+              className="w-full h-11 px-3.5 rounded-xl border border-slate-300 font-mono font-semibold text-slate-900 text-base focus:outline-none focus:ring-2 focus:ring-[#075E54]"
+            />
+            <p className="text-[11px] text-slate-500 mt-1">
+              What this student owed before this system. &quot;Debt (Previous Term)&quot; payments reduce it, and receipts show what is left. Enter 0 to remove it.
+            </p>
           </div>
 
           {/* Parent Details */}

@@ -6,6 +6,7 @@ import {
 import { Prisma } from "@prisma/client";
 
 import { formatStudent } from "./formatters";
+import { getExtras } from "./school-extras";
 import { getSchoolProfile } from "./settings-service";
 
 // Reports and Analytics
@@ -103,7 +104,8 @@ export async function getReportData(
   }
 
   const totalStudents = students.length;
-  const expectedRevenue = students.reduce((sum, s) => sum + s.totalTermBill, 0);
+  // What each student owes in all is paid + balance (the stored totalTermBill is the fee schedule basis).
+  const expectedRevenue = students.reduce((sum, s) => sum + s.totalPaid + s.balanceRemaining, 0);
   const collectedRevenue =
     bankSpecificCollection !== undefined
       ? bankSpecificCollection
@@ -113,7 +115,7 @@ export async function getReportData(
 
   const fullPaymentCount = students.filter((s) => s.status === "FULL").length;
   const partialPaymentCount = students.filter((s) => s.status === "PARTIAL").length;
-  const unpaidCount = students.filter((s) => s.totalTermBill > 0 && s.status === "UNPAID").length;
+  const unpaidCount = students.filter((s) => s.totalPaid + s.balanceRemaining > 0 && s.status === "UNPAID").length;
 
   const summary: ReportSummary = {
     period: term || school.currentTerm,
@@ -131,9 +133,10 @@ export async function getReportData(
     bankSpecificCollection,
   };
 
+  const { openingDebts } = await getExtras();
   return {
     summary,
-    students: students.map(formatStudent),
+    students: students.map((student) => formatStudent(student, openingDebts[student.id]?.amount)),
     school,
   };
 }
@@ -178,6 +181,7 @@ export async function getAccountReport(query: ReportQuery) {
       })),
     })),
   }));
-  const report = buildAccountReport(source, school, query);
+  const { openingDebts } = await getExtras();
+  const report = buildAccountReport(source, school, query, openingDebts);
   return { summary: report.summary, students: report.rows, options: report.options, applied: report.applied, school };
 }

@@ -1,15 +1,15 @@
 "use client";
 import { OTHER_FEE_OPTIONS, PRESET_FEE_OPTIONS, STANDARD_FEE_OPTIONS } from "@/features/receipts/fee-options";
-import { canonicalExamName, examCharge, paidTowardExam } from "@/lib/exam-fees";
+import { balanceLabel, lineCharge } from "@/lib/student-account";
 import { useReceiptForm } from "@/features/receipts/useReceiptForm";
 import { formatNaira } from "@/lib/utils";
 import {
   Plus,
   Trash2
 } from "lucide-react";
-type Props = { form: Pick<ReturnType<typeof useReceiptForm>, "searchQuery" | "setSearchQuery" | "selectedStudent" | "depositorName" | "setDepositorName" | "isExternalPayer" | "setIsExternalPayer" | "externalPayerName" | "setExternalPayerName" | "items" | "setItems" | "examFees" | "priorReceipts" | "totalAmount" | "handleAddItem" | "handleRemoveItem" | "handleUpdateItemAmount"> };
+type Props = { form: Pick<ReturnType<typeof useReceiptForm>, "searchQuery" | "setSearchQuery" | "selectedStudent" | "depositorName" | "setDepositorName" | "isExternalPayer" | "setIsExternalPayer" | "externalPayerName" | "setExternalPayerName" | "items" | "setItems" | "lineContext" | "openingDebt" | "totalAmount" | "handleAddItem" | "handleRemoveItem" | "handleUpdateItemAmount"> };
 export function ReceiptItemsSection({ form }: Props) {
-  const { searchQuery, setSearchQuery, selectedStudent, depositorName, setDepositorName, isExternalPayer, setIsExternalPayer, externalPayerName, setExternalPayerName, items, setItems, examFees, priorReceipts, totalAmount, handleAddItem, handleRemoveItem, handleUpdateItemAmount } = form;
+  const { searchQuery, setSearchQuery, selectedStudent, depositorName, setDepositorName, isExternalPayer, setIsExternalPayer, externalPayerName, setExternalPayerName, items, setItems, lineContext, openingDebt, totalAmount, handleAddItem, handleRemoveItem, handleUpdateItemAmount } = form;
   return (<>
     {/* STEP 2: Itemized Fee Categories */}
     <div>
@@ -53,6 +53,15 @@ export function ReceiptItemsSection({ form }: Props) {
           >
             + Sport Wears
           </button>
+          {selectedStudent && openingDebt && (
+            <button
+              type="button"
+              onClick={() => handleAddItem("Other", "Previous Term Debt", 0)}
+              className="px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-50 hover:bg-rose-100 text-rose-800 cursor-pointer"
+            >
+              + Previous debt
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -72,11 +81,12 @@ export function ReceiptItemsSection({ form }: Props) {
           const isOtherPreset = OTHER_FEE_OPTIONS.some((p) => p.name === item.name && p.name !== "CUSTOM");
           const isCustom = !isStandard && !isOtherPreset;
           const isOther = isOtherPreset || isCustom;
-          const examName = canonicalExamName(item.name);
-          const alreadyPaid = examName
-            ? paidTowardExam(priorReceipts, examName) + items.slice(0, idx).reduce((sum, earlier) => canonicalExamName(earlier.name) === examName ? sum + (Number(earlier.amount) || 0) : sum, 0)
-            : 0;
-          const examLine = examName ? examCharge(item.name, Number(item.amount) || 0, alreadyPaid, examFees) : null;
+          // Fixed-price items, exams and the existing debt show what is left, like WAEC.
+          const label = balanceLabel(item);
+          const context = selectedStudent ? lineContext : { ...lineContext, sessionReceipts: [], debtReceipts: [], openingDebt: null };
+          const left = label ? lineCharge({ ...item, amount: 0 }, { ...context, earlierLines: items.slice(0, idx) }) : null;
+          const after = label ? lineCharge(item, { ...context, earlierLines: items.slice(0, idx) }) : null;
+          const overpaid = Boolean(left && (Number(item.amount) || 0) > left.chargeBalance + 0.001);
 
           return (
             <div
@@ -216,10 +226,20 @@ export function ReceiptItemsSection({ form }: Props) {
                   </button>
                 </div>
               </div>
-              {examLine && (
-                <p className={`text-xs font-semibold ${examLine.chargeBalance > 0 ? "text-red-700" : "text-green-700"}`}>
-                  {examName} remaining balance: {formatNaira(examLine.chargeBalance)}
-                </p>
+              {left && after && (
+                <div className="space-y-0.5">
+                  <p className="text-xs text-slate-500">
+                    {label} price {formatNaira(left.chargeAmount)} • left to pay before this receipt: {formatNaira(left.chargeBalance)}
+                  </p>
+                  <p className={`text-xs font-semibold ${after.chargeBalance > 0 ? "text-red-700" : "text-green-700"}`}>
+                    {label} remaining balance: {formatNaira(after.chargeBalance)}
+                  </p>
+                  {overpaid && (
+                    <p className="text-xs font-semibold text-amber-700">
+                      This is {formatNaira((Number(item.amount) || 0) - left.chargeBalance)} more than is left. You will be asked to confirm before the receipt is issued.
+                    </p>
+                  )}
+                </div>
               )}
 
               {/* Custom description field if 'Custom / Other Fee' is selected or non-preset name */}

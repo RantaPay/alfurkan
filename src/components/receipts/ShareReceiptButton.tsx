@@ -1,7 +1,7 @@
 "use client";
 
 import { ReceiptDocument } from "@/components/receipts/ReceiptDocument";
-import { loadJson } from "@/lib/offline/store";
+import { loadJson } from "@/lib/api";
 import { elementToPdfFile, shareReceiptFile, whatsappPhone } from "@/lib/share-receipt";
 import type { Receipt, SchoolProfile } from "@/lib/types";
 import { MessageSquare } from "lucide-react";

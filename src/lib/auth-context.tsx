@@ -4,9 +4,13 @@ import React, { createContext, useContext, useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { StaffUser } from "./types";
 
+export type StaffPermission = NonNullable<StaffUser["permissions"]>[number];
+
 interface AuthContextType {
   user: StaffUser | null;
   loading: boolean;
+  /** True when the signed-in staff member may do this. The main administrator may do everything. */
+  can: (permission: StaffPermission) => boolean;
   loginWithPassword: (email: string, password: string) => Promise<{ success: boolean; error?: string }>;
   loginWithPin: (pin: string) => Promise<{ success: boolean; error?: string }>;
   logout: () => Promise<void>;
@@ -98,11 +102,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     router.push("/login");
   };
 
+  const can = (permission: StaffPermission) => Boolean(user && (user.isSuperAdmin || user.permissions?.includes(permission)));
+
   return (
     <AuthContext.Provider
       value={{
         user,
         loading,
+        can,
         loginWithPassword,
         loginWithPin,
         logout,

@@ -130,7 +130,7 @@ export function SettingsDialogs({ form }: Props) {
             <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
               <div className="flex items-center gap-2">
                 <Users className="h-5 w-5 text-[#075E54]" />
-                <h3 className="text-base font-semibold text-slate-900">Add Administrator</h3>
+                <h3 className="text-base font-semibold text-slate-900">Add staff member</h3>
               </div>
               <button
                 type="button"
@@ -145,28 +145,13 @@ export function SettingsDialogs({ form }: Props) {
             <div className="p-6 space-y-4 text-sm">
               <div>
                 <label className="block text-xs font-semibold  tracking-normal text-slate-800 mb-1.5">
-                  Full Name
+                  Login email address
                 </label>
-                <input aria-label="Full Name"
-                  type="text"
-                  required
-                  placeholder="e.g. Amina Mohammed"
-                  value={staffModalData.name}
-                  onChange={(e) =>
-                    setStaffModalData({ ...staffModalData, name: e.target.value })
-                  }
-                  className="w-full h-11 px-3.5 rounded-xl border border-slate-300 font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#075E54]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold  tracking-normal text-slate-800 mb-1.5">
-                  Login Email Address
-                </label>
-                <input aria-label="Login Email Address"
+                <input aria-label="Login email address"
                   type="email"
                   required
-                  placeholder="e.g. admin2@alfurqan.edu.ng"
+                  autoComplete="off"
+                  placeholder="e.g. bursar@alfurqan.edu.ng"
                   value={staffModalData.email}
                   onChange={(e) =>
                     setStaffModalData({ ...staffModalData, email: e.target.value })
@@ -177,12 +162,14 @@ export function SettingsDialogs({ form }: Props) {
 
               <div>
                 <label className="block text-xs font-semibold  tracking-normal text-slate-800 mb-1.5">
-                  Login Password
+                  Password
                 </label>
-                <input aria-label="Login Password"
+                <input aria-label="Password"
                   type="password"
                   required
-                  placeholder="Enter login password"
+                  minLength={6}
+                  autoComplete="new-password"
+                  placeholder="At least 6 characters"
                   value={staffModalData.password}
                   onChange={(e) =>
                     setStaffModalData({ ...staffModalData, password: e.target.value })
@@ -191,43 +178,24 @@ export function SettingsDialogs({ form }: Props) {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold  tracking-normal text-slate-800 mb-1.5">
-                    Role
-                  </label>
-                  <select aria-label="Role"
-                    value={staffModalData.role}
-                    onChange={(e) =>
-                      setStaffModalData({
-                        ...staffModalData,
-                        role: e.target.value as any,
-                      })
-                    }
-                    className="w-full h-11 px-3 rounded-xl border border-slate-300 font-bold text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-[#075E54] cursor-pointer"
-                  >
-                    <option value="Admin">Admin</option>
-                    <option value="Accountant">Accountant</option>
-                    <option value="Cashier">Cashier</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold  tracking-normal text-slate-800 mb-1.5">
-                    Designation Title
-                  </label>
-                  <input aria-label="Designation Title"
-                    type="text"
-                    required
-                    placeholder="e.g. School Administrator"
-                    value={staffModalData.title}
-                    onChange={(e) =>
-                      setStaffModalData({ ...staffModalData, title: e.target.value })
-                    }
-                    className="w-full h-11 px-3.5 rounded-xl border border-slate-300 font-medium text-slate-900 text-xs focus:outline-none focus:ring-2 focus:ring-[#075E54]"
-                  />
-                </div>
+              <div>
+                <label className="block text-xs font-semibold  tracking-normal text-slate-800 mb-1.5">
+                  Name <span className="font-normal text-slate-500">(optional, shown in the activity log)</span>
+                </label>
+                <input aria-label="Name"
+                  type="text"
+                  placeholder="e.g. Amina Mohammed"
+                  value={staffModalData.name}
+                  onChange={(e) =>
+                    setStaffModalData({ ...staffModalData, name: e.target.value })
+                  }
+                  className="w-full h-11 px-3.5 rounded-xl border border-slate-300 font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#075E54]"
+                />
               </div>
+
+              <p className="rounded-lg bg-slate-50 border border-slate-200 p-3 text-xs text-slate-600">
+                New staff can sign in, issue receipts and view records. Everything else starts switched off: turn on what they need in the staff list after saving.
+              </p>
             </div>
 
             <div className="p-4 bg-slate-50/70 border-t border-slate-100 flex items-center justify-end gap-3">

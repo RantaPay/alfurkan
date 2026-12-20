@@ -1,7 +1,7 @@
 import { isPaymentPeriod, type PaymentPeriod } from "@/lib/fee-ledger";
-import { canonicalExamName, examCharge, paidTowardExam, readStoredExamFees } from "@/lib/exam-fees";
 import { allocatePeriodItems, calculatePeriodFeeBalance, isTermPeriod } from "@/lib/payment-period";
 import { prisma } from "@/lib/prisma";
+import { lineCharge, schoolFeeObligations, studentAccount } from "@/lib/student-account";
 import {
   getStudentFeeObligations
 } from "@/lib/student-importer";
@@ -10,7 +10,7 @@ import {
   ReceiptItem
 } from "@/lib/types";
 import QRCode from "qrcode";
-import { parseBillingConfiguration } from "./billing-config";
+import { accountSettings, refreshStudentTotals } from "./account-service";
 
 import { sameReceiptPayment, type DuplicateQuery } from "@/lib/receipt-duplicate";
 import { formatSessionCode } from "./config";
@@ -133,14 +133,50 @@ export interface CreateReceiptInput {
   session?: string;
   clientReceiptId?: string;
   confirmDuplicate?: boolean;
+  /** The signed-in staff member, for the audit log. */
+  operator?: string;
 }
 
-function examFeesOn(school: { concessionsJson?: string | null } | null) {
-  try {
-    return JSON.parse(school?.concessionsJson || "{}")._examFees;
-  } catch {
-    return null;
+type LineItem = { name: string; category: string; amount: number; description?: string; paymentTerm?: string };
+type ReceiptRow = { isVoided?: boolean; timestamp?: Date | string; items?: { name?: string; category?: string; amount?: number }[] };
+
+/** Line items to save, with the price and balance left for school fees, fixed-price items and the previous debt. */
+function receiptLineData(
+  allocatedItems: LineItem[],
+  context: {
+    hasStudent: boolean;
+    tuitionDue: number;
+    currentTerm: string;
+    tuitionBalance: (term: string) => number;
+    sessionReceipts: ReceiptRow[];
+    debtReceipts: ReceiptRow[];
+    settings: ReturnType<typeof accountSettings>;
+    studentId?: string;
   }
+) {
+  return allocatedItems.map((item, index) => {
+    const itemTerm = isTermPeriod(item.paymentTerm) ? item.paymentTerm : context.currentTerm;
+    const charge = context.hasStudent
+      ? lineCharge(item, {
+        sessionReceipts: context.sessionReceipts,
+        debtReceipts: context.debtReceipts,
+        earlierLines: allocatedItems.slice(0, index),
+        prices: context.settings.prices,
+        openingDebt: context.studentId ? context.settings.openingDebts[context.studentId] : null,
+      })
+      : null;
+    const tuitionCharge = !charge && context.hasStudent && item.category === "Tuition"
+      ? { chargeAmount: context.tuitionDue, chargeBalance: context.tuitionBalance(itemTerm) }
+      : null;
+    return {
+      name: item.name.trim(),
+      category: item.category,
+      amount: Number(item.amount),
+      description: item.description || null,
+      paymentTerm: itemTerm,
+      ...(charge || tuitionCharge || {}),
+    };
+  });
 }
 
 function missingClientColumn(error: unknown): boolean {
@@ -284,34 +320,45 @@ export async function createReceipt(input: CreateReceiptInput): Promise<Receipt>
       throw codedError("The school session changed while this receipt was offline.", "SESSION_CHANGED");
     }
     const accountantName = school?.accountantName || "Aminu S. Boro";
-
-    const { feeStructure, concessions } = parseBillingConfiguration(school);
+    const settings = accountSettings(school);
+    const now = new Date();
 
     const obligations = student
       ? getStudentFeeObligations(
         student.fullName,
         student.class,
-        feeStructure,
-        concessions,
+        settings.feeStructure,
+        settings.concessions,
         student.totalTermBill || 0
       )
       : { Tuition: 0, Books: 0, Uniform: 0, PTA: 0 };
-    const priorReceipts = student
+    const openingDebt = student ? settings.openingDebts[student.id] : undefined;
+    const studentReceipts = student
       ? await tx.receipt.findMany({
-        where: { studentId: student.id, session: currentSession, isVoided: false },
+        where: { studentId: student.id, isVoided: false, ...(openingDebt ? {} : { session: currentSession }) },
         include: { items: true },
       })
       : [];
-    const allocatedItems = allocatePeriodItems(receiptItems, paymentTerm, currentTerm, obligations, priorReceipts, student?.class);
-    const projectedReceipts = [...priorReceipts, { term: paymentTerm, amountPaid: input.amountPaid, items: allocatedItems }];
-    const previousLedger = calculatePeriodFeeBalance(obligations, priorReceipts, paymentTerm, currentTerm, student?.class);
-    const nextBalance = calculatePeriodFeeBalance(obligations, projectedReceipts, paymentTerm, currentTerm, student?.class);
-    const effectiveBill = student ? nextBalance.totalBill : input.amountPaid;
-    const previousTotalPaid = previousLedger.totalPaid;
-    const newTotalPaid = student ? nextBalance.totalPaid : input.amountPaid;
-    const newBalanceRemaining = student ? nextBalance.balanceRemaining : 0;
+    const priorReceipts = studentReceipts.filter((receipt) => receipt.session === currentSession);
+    const allocatedItems = allocatePeriodItems(receiptItems, paymentTerm, currentTerm, schoolFeeObligations(obligations), priorReceipts, student?.class);
+    const projectedReceipt = { term: paymentTerm, amountPaid: input.amountPaid, items: allocatedItems, timestamp: now };
+    const projectedReceipts = [...priorReceipts, projectedReceipt];
+    const accountInput = {
+      obligations,
+      period: paymentTerm,
+      activeTerm: currentTerm,
+      className: student?.class,
+      prices: settings.prices,
+      openingDebt,
+    };
+    const previousAccount = studentAccount({ ...accountInput, sessionReceipts: priorReceipts, debtReceipts: studentReceipts });
+    const nextAccount = studentAccount({ ...accountInput, sessionReceipts: projectedReceipts, debtReceipts: [...studentReceipts, projectedReceipt] });
+    const effectiveBill = student ? nextAccount.totalBill : input.amountPaid;
+    const previousTotalPaid = student ? previousAccount.totalPaid : 0;
+    const newTotalPaid = student ? nextAccount.totalPaid : input.amountPaid;
+    const newBalanceRemaining = student ? nextAccount.balanceRemaining : 0;
     const paymentStatus: "FULL" | "PARTIAL" = student
-      ? nextBalance.status === "FULL" ? "FULL" : "PARTIAL"
+      ? nextAccount.status === "FULL" ? "FULL" : "PARTIAL"
       : "FULL";
 
     // 3. Generate sequential receipt number in format session/counter (e.g. 2026-27/0001)
@@ -327,7 +374,6 @@ export async function createReceipt(input: CreateReceiptInput): Promise<Receipt>
     }
     const receiptNumber = candidate;
 
-    const now = new Date();
     let receiptDateObj = now;
     if (input.date) {
       if (/^\d{4}-\d{2}-\d{2}$/.test(input.date)) {
@@ -364,25 +410,15 @@ export async function createReceipt(input: CreateReceiptInput): Promise<Receipt>
     const securityHash = `AIA-HASH-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
     const defaultNotes = `${paymentStatus === "FULL" ? "Full payment cleared" : "Partial payment recorded"}. Verified by Accounts.`;
 
-    const examFees = readStoredExamFees(examFeesOn(school));
-    const examPaidOnReceipt = new Map<string, number>();
-    const receiptItemsData = allocatedItems.map((it) => {
-      const category = it.category as keyof typeof obligations;
-      const due = obligations[category];
-      const itemTerm = isTermPeriod(it.paymentTerm) ? it.paymentTerm : currentTerm;
-      const lineBalance = calculatePeriodFeeBalance(obligations, projectedReceipts, itemTerm, currentTerm, student?.class);
-      const examName = canonicalExamName(it.name);
-      const alreadyPaid = examName ? paidTowardExam(priorReceipts, examName) + (examPaidOnReceipt.get(examName) || 0) : 0;
-      const examLine = examName ? examCharge(it.name, Number(it.amount), alreadyPaid, examFees) : null;
-      if (examName) examPaidOnReceipt.set(examName, (examPaidOnReceipt.get(examName) || 0) + Number(it.amount));
-      return {
-        name: it.name.trim(),
-        category: it.category,
-        amount: Number(it.amount),
-        description: it.description || null,
-        paymentTerm: itemTerm,
-        ...(examLine ? examLine : student && due !== undefined ? { chargeAmount: due, chargeBalance: lineBalance.balances[category] } : {}),
-      };
+    const receiptItemsData = receiptLineData(allocatedItems, {
+      hasStudent: Boolean(student),
+      tuitionDue: obligations.Tuition,
+      currentTerm,
+      tuitionBalance: (term) => calculatePeriodFeeBalance(schoolFeeObligations(obligations), projectedReceipts, term as PaymentPeriod, currentTerm, student?.class).balances.Tuition,
+      sessionReceipts: priorReceipts,
+      debtReceipts: studentReceipts,
+      settings,
+      studentId: student?.id,
     });
 
     // 5. Create Receipt in PostgreSQL
@@ -426,26 +462,16 @@ export async function createReceipt(input: CreateReceiptInput): Promise<Receipt>
       await tx.$executeRaw`UPDATE "Receipt" SET "clientReceiptId" = ${input.clientReceiptId} WHERE id = ${createdReceipt.id}`;
     }
 
-    // 6. Update student balance in PostgreSQL (if registered student)
-    if (student && allocatedItems.some((item) => item.paymentTerm === currentTerm)) {
-      const currentLedger = calculatePeriodFeeBalance(obligations, projectedReceipts, currentTerm, currentTerm, student?.class);
-      await tx.student.update({
-        where: { id: student.id },
-        data: {
-          totalTermBill: currentLedger.totalBill,
-          totalPaid: currentLedger.totalPaid,
-          balanceRemaining: currentLedger.balanceRemaining,
-          status: currentLedger.status,
-          lastPaymentDate: isoDateString,
-        },
-      });
+    // 6. Update the student's stored totals (school fees, items started this session, existing debt)
+    if (student) {
+      await refreshStudentTotals(tx, student.id, settings, { lastPaymentDate: isoDateString });
     }
 
     // 7. Insert Audit Log
     await tx.auditLog.create({
       data: {
         action: "RECEIPT_ISSUED",
-        performedBy: accountantName,
+        performedBy: input.operator || accountantName,
         details: JSON.stringify({
           receiptNumber,
           studentRegNumber: student?.regNumber || regNumber,
@@ -474,6 +500,7 @@ export async function updateReceipt(receiptId: string, input: {
   depositorPhone?: string;
   notes?: string;
   term?: PaymentPeriod;
+  operator?: string;
 }): Promise<Receipt> {
   const receiptItems = input.items || [];
   if (!receiptItems.length || receiptItems.some((item) => !item?.name?.trim() || !Number.isFinite(Number(item.amount)) || Number(item.amount) < 0 || !FEE_CATEGORIES.includes(item.category as typeof FEE_CATEGORIES[number]))) {
@@ -489,27 +516,39 @@ export async function updateReceipt(receiptId: string, input: {
     if (existing.isVoided) throw new Error("A cancelled receipt cannot be edited.");
 
     const school = await tx.schoolProfile.findUnique({ where: { id: "default" } });
-    const currentTerm = isTermPeriod(school?.currentTerm) ? school.currentTerm : "1st Term";
+    const settings = accountSettings(school);
+    const currentTerm = settings.activeTerm;
     const paymentTerm = input.term ?? (isPaymentPeriod(existing.term) ? existing.term : currentTerm);
     if (!isPaymentPeriod(paymentTerm)) throw new Error("Select a valid payment period");
-    const currentSession = (school?.currentSession || "").replace(/\bAcademic\s*/gi, "").trim();
+    const currentSession = settings.session;
     const student = existing.studentId ? await tx.student.findUnique({ where: { id: existing.studentId } }) : null;
-    const { feeStructure, concessions } = parseBillingConfiguration(school);
     const obligations = student
-      ? getStudentFeeObligations(student.fullName, student.class, feeStructure, concessions, student.totalTermBill || 0)
+      ? getStudentFeeObligations(student.fullName, student.class, settings.feeStructure, settings.concessions, student.totalTermBill || 0)
       : { Tuition: 0, Books: 0, Uniform: 0, PTA: 0 };
+    const openingDebt = student ? settings.openingDebts[student.id] : undefined;
     const others = student
       ? await tx.receipt.findMany({
-        where: { studentId: student.id, session: existing.session, isVoided: false, id: { not: receiptId } },
+        where: { studentId: student.id, isVoided: false, id: { not: receiptId }, ...(openingDebt ? {} : { session: existing.session }) },
         include: { items: true },
       })
       : [];
-    const earlier = others.filter((receipt) => receipt.timestamp <= existing.timestamp);
-    const allocatedItems = allocatePeriodItems(receiptItems as ReceiptItem[], paymentTerm, currentTerm, obligations, earlier, student?.class);
-    const projected = [...earlier, { term: paymentTerm, amountPaid, items: allocatedItems }];
-    const previousLedger = calculatePeriodFeeBalance(obligations, earlier, paymentTerm, currentTerm, student?.class);
-    const nextBalance = calculatePeriodFeeBalance(obligations, projected, paymentTerm, currentTerm, student?.class);
-    const paymentStatus: "FULL" | "PARTIAL" = student ? (nextBalance.status === "FULL" ? "FULL" : "PARTIAL") : "FULL";
+    // Balances on this receipt are as they stood when it was issued: only earlier receipts count.
+    const earlierAll = others.filter((receipt) => receipt.timestamp <= existing.timestamp);
+    const earlier = earlierAll.filter((receipt) => receipt.session === existing.session);
+    const allocatedItems = allocatePeriodItems(receiptItems as ReceiptItem[], paymentTerm, currentTerm, schoolFeeObligations(obligations), earlier, student?.class);
+    const projectedReceipt = { term: paymentTerm, amountPaid, items: allocatedItems, timestamp: existing.timestamp };
+    const projected = [...earlier, projectedReceipt];
+    const accountInput = {
+      obligations,
+      period: paymentTerm,
+      activeTerm: currentTerm,
+      className: student?.class,
+      prices: settings.prices,
+      openingDebt,
+    };
+    const previousAccount = studentAccount({ ...accountInput, sessionReceipts: earlier, debtReceipts: earlierAll });
+    const nextAccount = studentAccount({ ...accountInput, sessionReceipts: projected, debtReceipts: [...earlierAll, projectedReceipt] });
+    const paymentStatus: "FULL" | "PARTIAL" = student ? (nextAccount.status === "FULL" ? "FULL" : "PARTIAL") : "FULL";
 
     let receiptDate = existing.date;
     if (input.date) {
@@ -526,10 +565,10 @@ export async function updateReceipt(receiptId: string, input: {
       where: { id: receiptId },
       data: {
         amountPaid,
-        totalTermBill: student ? nextBalance.totalBill : amountPaid,
-        previousTotalPaid: previousLedger.totalPaid,
-        newTotalPaid: student ? nextBalance.totalPaid : amountPaid,
-        balanceRemaining: student ? nextBalance.balanceRemaining : 0,
+        totalTermBill: student ? nextAccount.totalBill : amountPaid,
+        previousTotalPaid: student ? previousAccount.totalPaid : 0,
+        newTotalPaid: student ? nextAccount.totalPaid : amountPaid,
+        balanceRemaining: student ? nextAccount.balanceRemaining : 0,
         paymentStatus,
         paymentMethod: input.paymentMethod,
         bankName: input.bankName?.trim() || existing.bankName,
@@ -540,48 +579,29 @@ export async function updateReceipt(receiptId: string, input: {
         parentPhone: input.depositorPhone?.trim() ?? existing.parentPhone,
         notes: input.notes === undefined ? existing.notes : input.notes.trim(),
         items: {
-          create: allocatedItems.map((item) => {
-            const category = item.category as keyof typeof obligations;
-            const due = obligations[category];
-            const itemTerm = isTermPeriod(item.paymentTerm) ? item.paymentTerm : currentTerm;
-            const lineBalance = calculatePeriodFeeBalance(obligations, projected, itemTerm, currentTerm, student?.class);
-            const examName = canonicalExamName(item.name);
-            const alreadyPaid = examName ? paidTowardExam(earlier, examName) : 0;
-            const examLine = examName ? examCharge(item.name, Number(item.amount), alreadyPaid, readStoredExamFees(examFeesOn(school))) : null;
-            return {
-              name: item.name.trim(),
-              category: item.category,
-              amount: Number(item.amount),
-              description: item.description || null,
-              paymentTerm: itemTerm,
-              ...(examLine ? examLine : student && due !== undefined ? { chargeAmount: due, chargeBalance: lineBalance.balances[category] } : {}),
-            };
+          create: receiptLineData(allocatedItems, {
+            hasStudent: Boolean(student),
+            tuitionDue: obligations.Tuition,
+            currentTerm,
+            tuitionBalance: (term) => calculatePeriodFeeBalance(schoolFeeObligations(obligations), projected, term as PaymentPeriod, currentTerm, student?.class).balances.Tuition,
+            sessionReceipts: earlier,
+            debtReceipts: earlierAll,
+            settings,
+            studentId: student?.id,
           }),
         },
       },
       include: { items: true },
     });
 
-    if (student && existing.session === currentSession) {
-      const active = [...others, updated];
-      const activeTerm = isTermPeriod(school?.currentTerm) ? school.currentTerm : "1st Term";
-      const ledger = calculatePeriodFeeBalance(obligations, active, activeTerm, activeTerm, student?.class);
-      await tx.student.update({
-        where: { id: student.id },
-        data: {
-          totalTermBill: ledger.totalBill,
-          totalPaid: ledger.totalPaid,
-          balanceRemaining: ledger.balanceRemaining,
-          status: ledger.status,
-          lastPaymentDate: receiptDate,
-        },
-      });
+    if (student && (existing.session === currentSession || openingDebt)) {
+      await refreshStudentTotals(tx, student.id, settings, { lastPaymentDate: receiptDate });
     }
 
     await tx.auditLog.create({
       data: {
         action: "RECEIPT_EDITED",
-        performedBy: school?.accountantName || "Aminu S. Boro",
+        performedBy: input.operator || school?.accountantName || "Aminu S. Boro",
         details: JSON.stringify({ receiptNumber: existing.receiptNumber, amountPaid }),
       },
     });
@@ -612,6 +632,7 @@ export async function voidReceipt(
     }
 
     const school = await tx.schoolProfile.findUnique({ where: { id: "default" } });
+    const settings = accountSettings(school);
     const operator = voidedBy || school?.accountantName || "Aminu S. Boro";
     const now = new Date();
 
@@ -627,45 +648,9 @@ export async function voidReceipt(
       include: { items: true },
     });
 
-    // 2. Re-adjust student balance from all remaining active receipts
-    const student = receipt.studentId
-      ? await tx.student.findUnique({
-        where: { id: receipt.studentId },
-      })
-      : null;
-
-    if (student && receipt.session === (school?.currentSession || "").replace(/\bAcademic\s*/gi, "").trim()) {
-      const activeReceipts = await tx.receipt.findMany({
-        where: {
-          studentId: student.id,
-          session: receipt.session,
-          isVoided: false,
-        },
-        include: { items: true },
-      });
-
-      const { feeStructure, concessions } = parseBillingConfiguration(school);
-
-      const obligations = getStudentFeeObligations(
-        student.fullName,
-        student.class,
-        feeStructure,
-        concessions,
-        student.totalTermBill || 0
-      );
-      const activeTerm = isTermPeriod(school?.currentTerm) ? school.currentTerm : "1st Term";
-      const ledger = calculatePeriodFeeBalance(obligations, activeReceipts, activeTerm, activeTerm, student.class);
-      const { totalBill, totalPaid: newTotalPaid, balanceRemaining: newBalanceRemaining, status: newStatus } = ledger;
-
-      await tx.student.update({
-        where: { id: student.id },
-        data: {
-          totalTermBill: totalBill,
-          totalPaid: newTotalPaid,
-          balanceRemaining: newBalanceRemaining,
-          status: newStatus,
-        },
-      });
+    // 2. Recalculate the student's totals from their remaining active receipts
+    if (receipt.studentId && (receipt.session === settings.session || settings.openingDebts[receipt.studentId])) {
+      await refreshStudentTotals(tx, receipt.studentId, settings);
     }
 
     // 3. Record Audit Log

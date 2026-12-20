@@ -90,7 +90,8 @@ export function DuplicateReceiptDialog({ form }: Props) {
               type="button"
               onClick={() => {
                 setDetectedDuplicate(null);
-                handleSubmit(undefined, true);
+                // Any overpayment was already confirmed before this check.
+                handleSubmit(undefined, true, true);
               }}
               className="px-5 py-2.5 rounded-xl text-sm font-semibold text-white bg-amber-600 hover:bg-amber-700 shadow-md transition-all  active:translate-y-px cursor-pointer"
             >

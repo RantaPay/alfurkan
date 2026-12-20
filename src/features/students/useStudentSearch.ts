@@ -1,6 +1,7 @@
 "use client";
-import { readOfflineApi } from "@/lib/offline/store";
-import { shouldUseSnapshot } from "@/lib/offline/sync-result";
+// Offline copies are switched off for now. Restore these imports with the fallback below.
+// import { readOfflineApi } from "@/lib/offline/store";
+// import { shouldUseSnapshot } from "@/lib/offline/sync-result";
 import type { Student } from "@/lib/types";
 import { useEffect, useState } from "react";
 
@@ -17,13 +18,14 @@ export function useStudentSearch(query: string, enabled = true) {
         if (!controller.signal.aborted) setState({ query, students: data.students, error: "" });
       } catch (error) {
         if (controller.signal.aborted) return;
-        if (shouldUseSnapshot(error, navigator.onLine)) {
-          const offline = await readOfflineApi(`/api/students?query=${encodeURIComponent(query)}`);
-          if (!controller.signal.aborted && offline) {
-            setState({ query, students: offline.students as Student[], error: "" });
-            return;
-          }
-        }
+        // Offline fallback, switched off for now:
+        // if (shouldUseSnapshot(error, navigator.onLine)) {
+        //   const offline = await readOfflineApi(`/api/students?query=${encodeURIComponent(query)}`);
+        //   if (!controller.signal.aborted && offline) {
+        //     setState({ query, students: offline.students as Student[], error: "" });
+        //     return;
+        //   }
+        // }
         if (!controller.signal.aborted) setState({ query, students: [], error: error instanceof Error ? error.message : "Unable to search students." });
       }
     }, 200);

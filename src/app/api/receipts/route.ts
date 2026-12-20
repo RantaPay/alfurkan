@@ -1,16 +1,55 @@
 import { NextResponse } from "next/server";
-import { getReceipts, createReceipt, getReceiptByNumber, getStudentReceipts, updateReceipt } from "@/lib/data-store";
+import { getReceipts, createReceipt, getReceiptById, getReceiptByNumber, getStudentReceipts, updateReceipt } from "@/lib/data-store";
 import { isPaymentPeriod } from "@/lib/fee-ledger";
+import { getSessionUser, requireStaff } from "@/server/auth";
+import type { Receipt } from "@/lib/types";
+
+/** What the public verification page shows. Parent contacts, items and references stay private. */
+function publicReceipt(receipt: Receipt) {
+  return {
+    id: receipt.id,
+    receiptNumber: receipt.receiptNumber,
+    regNumber: receipt.regNumber,
+    studentName: receipt.studentName,
+    studentClass: receipt.studentClass,
+    amountPaid: receipt.amountPaid,
+    balanceRemaining: receipt.balanceRemaining,
+    paymentStatus: receipt.paymentStatus,
+    term: receipt.term,
+    session: receipt.session,
+    date: receipt.date,
+    issuedBy: receipt.issuedBy,
+    securityHash: receipt.securityHash,
+    isVoided: receipt.isVoided,
+    voidReason: receipt.voidReason,
+    voidedAt: receipt.voidedAt,
+    voidedBy: receipt.voidedBy,
+  };
+}
 
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const receiptNumber = searchParams.get("number");
+    const receiptId = searchParams.get("id");
     const studentId = searchParams.get("studentId");
     const limit = searchParams.get("limit") ? parseInt(searchParams.get("limit")!) : undefined;
 
+    // Receipt numbers can be checked by anyone (QR verification). Signed-in staff see the whole receipt.
     if (receiptNumber) {
       const receipt = await getReceiptByNumber(receiptNumber);
+      if (!receipt) {
+        return NextResponse.json({ success: false, error: "Receipt not found" }, { status: 404 });
+      }
+      const staff = await getSessionUser(request);
+      return NextResponse.json({ success: true, receipt: staff ? receipt : publicReceipt(receipt) });
+    }
+
+    const user = await requireStaff(request);
+    if (user instanceof NextResponse) return user;
+
+    if (receiptId) {
+      const receipt = await getReceiptById(receiptId);
       if (!receipt) {
         return NextResponse.json({ success: false, error: "Receipt not found" }, { status: 404 });
       }
@@ -30,6 +69,8 @@ export async function GET(request: Request) {
 }
 
 export async function PATCH(request: Request) {
+  const user = await requireStaff(request, "editReceipts");
+  if (user instanceof NextResponse) return user;
   try {
     const body = await request.json();
     if (!body.id) return NextResponse.json({ success: false, error: "Receipt not found" }, { status: 400 });
@@ -46,6 +87,7 @@ export async function PATCH(request: Request) {
       depositorPhone: body.depositorPhone,
       notes: body.notes,
       term: body.term,
+      operator: user.name,
     });
     return NextResponse.json({ success: true, receipt });
   } catch (error: unknown) {
@@ -55,6 +97,9 @@ export async function PATCH(request: Request) {
 }
 
 export async function POST(request: Request) {
+  // Every signed-in staff member can issue receipts.
+  const user = await requireStaff(request);
+  if (user instanceof NextResponse) return user;
   try {
     const body = await request.json();
     const {
@@ -101,6 +146,7 @@ export async function POST(request: Request) {
       notes,
       clientReceiptId: body.clientReceiptId,
       confirmDuplicate: body.confirmDuplicate === true,
+      operator: user.name,
     });
 
     const provisionalBalance = Number(body.provisionalBalance);

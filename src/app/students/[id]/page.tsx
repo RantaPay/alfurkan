@@ -6,7 +6,7 @@ import { LoadingRows } from "@/components/ui/feedback";
 import { PaymentStatus } from "@/components/ui/payment-status";
 import { downloadStudentPaymentReport } from "@/features/students/student-payment-report";
 import { ReceiptLink } from "@/features/shared/ReceiptLink";
-import { loadJson } from "@/lib/offline/store";
+import { loadJson } from "@/lib/api";
 import { returnLabel, safeReturnPath } from "@/lib/return-path";
 import type { Receipt, Student } from "@/lib/types";
 import { formatNaira } from "@/lib/utils";
@@ -91,6 +91,13 @@ function StudentReceiptsPage() {
           <div className="mb-6">
             <h1 className="text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">{name}</h1>
             <p className="mt-1 text-sm text-slate-500">{[reg, className].filter(Boolean).join(" · ")} {receipts.length ? `· ${receipts.length} receipt${receipts.length === 1 ? "" : "s"}` : ""}</p>
+            {student && (
+              <p className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-sm">
+                <span className="text-slate-600">Paid: <strong className="font-mono text-slate-900">{formatNaira(student.totalPaid)}</strong></span>
+                <span className="text-slate-600">Balance: <strong className={`font-mono ${student.balanceRemaining > 0 ? "text-red-700" : "text-emerald-700"}`}>{formatNaira(student.balanceRemaining)}</strong></span>
+                {student.openingDebt ? <span className="text-slate-600">Existing debt entered: <strong className="font-mono text-slate-900">{formatNaira(student.openingDebt)}</strong></span> : null}
+              </p>
+            )}
           </div>
           <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
             <div className="overflow-x-auto">

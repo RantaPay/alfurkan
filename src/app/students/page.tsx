@@ -11,6 +11,7 @@ import { EditStudentModal } from "@/components/students/EditStudentModal";
 import { SessionPromotionModal } from "@/components/students/SessionPromotionModal";
 import { useStudentsPage } from "@/features/students/useStudentsPage";
 import { useCurrentPath } from "@/features/shared/usePageQuery";
+import { useAuth } from "@/lib/auth-context";
 import { detectStudentCategory } from "@/lib/student-importer";
 import { studentHref } from "@/lib/return-path";
 import { formatNaira } from "@/lib/utils";
@@ -28,6 +29,7 @@ import { Suspense } from "react";
 
 function StudentsScreen() {
   const here = useCurrentPath();
+  const { can } = useAuth();
   const form = useStudentsPage();
   const { error, students, query, setQuery, classFilter, setClassFilter, categoryFilter, setCategoryFilter, statusFilter, setStatusFilter, loading, selectedStudent, setSelectedStudent, editingStudent, setEditingStudent, isModalOpen, setIsModalOpen, isAddModalOpen, setIsAddModalOpen, isEditModalOpen, setIsEditModalOpen, isPromotionModalOpen, setIsPromotionModalOpen, isImportModalOpen, setIsImportModalOpen, fetchStudents, handleIssueReceipt, filtered } = form;
   return (
@@ -46,7 +48,7 @@ function StudentsScreen() {
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <button
+            {can("addStudents") && can("editStudents") && <button
               type="button"
               onClick={() => setIsImportModalOpen(true)}
               className="bg-emerald-50 hover:bg-emerald-100/80 border border-emerald-300 text-emerald-950 px-4 py-2.5 rounded-xl text-sm font-bold shadow-xs transition-all flex items-center gap-2 cursor-pointer"
@@ -54,9 +56,9 @@ function StudentsScreen() {
             >
               <FileSpreadsheet className="h-4.5 w-4.5 text-[#075E54]" />
               <span>Upload List</span>
-            </button>
+            </button>}
 
-            <button
+            {can("editStudents") && <button
               type="button"
               onClick={() => setIsPromotionModalOpen(true)}
               className="bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 px-4 py-2.5 rounded-xl text-sm font-bold shadow-xs transition-all flex items-center gap-2 cursor-pointer"
@@ -64,16 +66,16 @@ function StudentsScreen() {
             >
               <GraduationCap className="h-4.5 w-4.5 text-[#075E54]" />
               <span>Promote</span>
-            </button>
+            </button>}
 
-            <button
+            {can("addStudents") && <button
               type="button"
               onClick={() => setIsAddModalOpen(true)}
               className="bg-[#075E54] hover:bg-[#128C7E] active:translate-y-px text-white px-4.5 py-2.5 rounded-xl text-sm font-semibold shadow-md transition-all flex items-center gap-2 cursor-pointer"
             >
               <UserPlus className="h-4.5 w-4.5" />
               <span>Enroll Student</span>
-            </button>
+            </button>}
           </div>
         </div>
 
@@ -184,7 +186,7 @@ function StudentsScreen() {
 
                       <td className="py-3.5 px-3 text-right">
                         <div className="flex items-center justify-end gap-2">
-                          <button
+                          {can("editStudents") && <button
                             type="button"
                             onClick={() => {
                               setEditingStudent(student);
@@ -194,7 +196,7 @@ function StudentsScreen() {
                             title="Edit Student & Class Placement (Repeating Status)"
                           >
                             <Edit2 className="h-4 w-4" />
-                          </button>
+                          </button>}
                           <button
                             type="button"
                             onClick={() => handleIssueReceipt(student)}

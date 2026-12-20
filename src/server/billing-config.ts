@@ -11,7 +11,11 @@ export function parseBillingConfiguration(school: StoredBillingConfiguration) {
     const fees = school?.feeStructureJson ? JSON.parse(school.feeStructureJson) : [];
     feeStructure = Array.isArray(fees) ? fees : [];
     const parsed = school?.concessionsJson ? JSON.parse(school.concessionsJson) : null;
-    concessions = parsed && typeof parsed === "object" ? { ...DEFAULT_CONCESSIONS, ...parsed } : DEFAULT_CONCESSIONS;
+    // "_" keys hold other settings (exam and item fees, debts, staff access), not concession rates.
+    const rates = parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? Object.fromEntries(Object.entries(parsed).filter(([key]) => !key.startsWith("_")))
+      : null;
+    concessions = rates ? { ...DEFAULT_CONCESSIONS, ...rates } : DEFAULT_CONCESSIONS;
   } catch {
     // Retain the same defaults and legacy bill fallback as the existing services.
   }

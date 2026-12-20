@@ -1,5 +1,6 @@
 "use client";
 import { DuplicateReceiptDialog } from "@/features/receipts/components/DuplicateReceiptDialog";
+import { OverpayDialog } from "@/features/receipts/components/OverpayDialog";
 import { ReceiptItemsSection } from "@/features/receipts/components/ReceiptItemsSection";
 import { ReceiptPayerSection } from "@/features/receipts/components/ReceiptPayerSection";
 import { ReceiptPaymentSection } from "@/features/receipts/components/ReceiptPaymentSection";
@@ -24,7 +25,7 @@ export function ReceiptModal(props: ReceiptModalProps) {
 
 function ReceiptForm(props: ReceiptModalProps) {
   const form = useReceiptForm(props);
-  const { selectedStudent, depositorName, isExternalPayer, externalPayerName, isSubmitting, errorMessage, isCheckingDuplicate, items, paymentPeriod, totalAmount, isLedgerReady, obligations, projectedLedger, studentTotalBill, currentAllocatedTotal, currentBalance, projectedBalance, willBeFull, handleSubmit, onClose } = form;
+  const { selectedStudent, depositorName, isExternalPayer, externalPayerName, isSubmitting, errorMessage, isCheckingDuplicate, items, paymentPeriod, totalAmount, isLedgerReady, obligations, projectedLedger, studentTotalBill, currentAllocatedTotal, currentBalance, projectedBalance, willBeFull, outstandingItems, handleSubmit, onClose } = form;
   if (!props.isOpen) return null;
   return (
     <div
@@ -74,7 +75,8 @@ function ReceiptForm(props: ReceiptModalProps) {
 
 {/* Student Debt & Invoice Overview Card */}
           {selectedStudent && (
-            <div className="p-4 rounded-lg bg-emerald-50/60 border border-emerald-200/80 flex items-center justify-between text-xs sm:text-sm">
+            <div className="rounded-lg bg-emerald-50/60 border border-emerald-200/80 text-xs sm:text-sm">
+            <div className="p-4 flex items-center justify-between gap-3 flex-wrap">
               <div>
                 <span className="text-slate-500">{paymentPeriod === "Whole Session" ? "Session Bill:" : "Term Bill:"}</span>
                 <strong className="text-slate-900 font-mono ml-1.5 font-bold">
@@ -93,6 +95,19 @@ function ReceiptForm(props: ReceiptModalProps) {
                   {formatNaira(currentBalance)}
                 </strong>
               </div>
+            </div>
+            {isLedgerReady && outstandingItems.length > 0 && (
+              <div className="border-t border-emerald-200/80 px-4 py-3 space-y-1">
+                <p className="text-[11px] font-semibold text-slate-600">Still owed, besides school fees:</p>
+                <ul className="flex flex-wrap gap-x-4 gap-y-1">
+                  {outstandingItems.map((item) => (
+                    <li key={item.name} className="text-xs text-red-700 font-semibold">
+                      {item.name === "Previous Term Debt" ? "Previous debt" : item.name}: <span className="font-mono">{formatNaira(item.balance)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             </div>
           )}
 
@@ -131,7 +146,7 @@ function ReceiptForm(props: ReceiptModalProps) {
                   {isLedgerReady && obligations.Tuition > 0 && (
                     <div className="text-xs font-semibold text-amber-900 mt-1">
                       School fees paid now: {formatNaira(items.filter((item) => item.category === "Tuition").reduce((sum, item) => sum + item.amount, 0))}
-                      {" • "}School fees remaining: {formatNaira(projectedLedger.balances.Tuition)}
+                      {" • "}School fees remaining: {formatNaira(projectedLedger.schoolFees.balances.Tuition)}
                     </div>
                   )}
                 </div>
@@ -174,6 +189,7 @@ function ReceiptForm(props: ReceiptModalProps) {
       </Dialog>
 
       <DuplicateReceiptDialog form={form} />
+      <OverpayDialog form={form} />
 
 
     </div>

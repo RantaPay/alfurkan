@@ -1,4 +1,5 @@
 import { readStoredExamFees } from "@/lib/exam-fees";
+import { readStoredItemFees } from "@/lib/student-account";
 import {
   DEFAULT_CONCESSIONS
 } from "@/lib/student-importer";
@@ -14,7 +15,7 @@ import {
 } from "@/lib/types";
 
 // Formatter Helpers to map Prisma database models to frontend types
-export function formatStudent(s: any): Student {
+export function formatStudent(s: any, openingDebt?: number): Student {
   const receipts = s.receipts || [];
   const validReceipts = receipts.filter((r: any) => !r.isVoided);
   const paidBanks = Array.from(new Set(validReceipts.map((r: any) => r.bankName).filter(Boolean))) as string[];
@@ -30,7 +31,10 @@ export function formatStudent(s: any): Student {
     parentName: s.parentName,
     parentPhone: s.parentPhone,
     parentEmail: s.parentEmail || undefined,
-    totalTermBill: Number(s.totalTermBill),
+    // The stored totalTermBill is the fee schedule basis. What the student owes in all is paid + balance.
+    totalTermBill: Math.round((Number(s.totalPaid) + Number(s.balanceRemaining)) * 100) / 100,
+    feeBasis: Number(s.totalTermBill),
+    openingDebt: openingDebt && openingDebt > 0 ? openingDebt : undefined,
     totalPaid: Number(s.totalPaid),
     balanceRemaining: Number(s.balanceRemaining),
     status: s.status as any,
@@ -141,16 +145,19 @@ export function formatSchool(s: any): SchoolProfile {
 
   let concessions: ConcessionCategoryConfig = DEFAULT_CONCESSIONS;
   let examFees = readStoredExamFees(null);
+  let itemFees = readStoredItemFees(null);
   if (s.concessionsJson) {
     try {
       const parsed = JSON.parse(s.concessionsJson);
       if (parsed && typeof parsed === "object") {
-        const { _examFees, ...rest } = parsed;
+        // "_" keys are other settings kept beside the rates (debts and staff access stay on the server).
+        const rest = Object.fromEntries(Object.entries(parsed).filter(([key]) => !key.startsWith("_")));
         concessions = {
           ...DEFAULT_CONCESSIONS,
           ...rest,
         };
-        examFees = readStoredExamFees(_examFees);
+        examFees = readStoredExamFees(parsed._examFees);
+        itemFees = readStoredItemFees(parsed._itemFees);
       }
     } catch {
       // fallback
@@ -189,6 +196,7 @@ export function formatSchool(s: any): SchoolProfile {
     feeScheduleHistory,
     concessions,
     examFees,
+    itemFees,
   };
 }
 
@@ -198,7 +206,7 @@ export function formatStaff(u: any): StaffUser {
     name: u.name,
     email: u.email,
     role: u.role as any,
-    pin: u.pin,
+    pin: "",
     title: u.title,
     avatar: u.avatar || undefined,
   };

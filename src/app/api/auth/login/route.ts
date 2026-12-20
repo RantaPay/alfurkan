@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { authenticateStaff } from "@/lib/data-store";
+import { createSessionToken, rememberSuperAdmin, SESSION_COOKIE, sessionCookieOptions, withAccess } from "@/server/auth";
 
 export async function POST(request: Request) {
   try {
@@ -13,9 +14,9 @@ export async function POST(request: Request) {
       );
     }
 
-    const user = await authenticateStaff({ email, password });
+    const found = await authenticateStaff({ email, password });
 
-    if (!user) {
+    if (!found) {
       return NextResponse.json(
         {
           success: false,
@@ -25,7 +26,10 @@ export async function POST(request: Request) {
       );
     }
 
-    // Safe user object (omit password)
+    const [user] = await withAccess([found]);
+    if (user.isSuperAdmin) await rememberSuperAdmin(user.id);
+
+    // Safe user object (no password or PIN)
     const safeUser = {
       id: user.id,
       name: user.name,
@@ -33,6 +37,8 @@ export async function POST(request: Request) {
       role: user.role,
       title: user.title,
       avatar: user.avatar,
+      isSuperAdmin: user.isSuperAdmin,
+      permissions: user.permissions,
     };
 
     const response = NextResponse.json({
@@ -41,14 +47,8 @@ export async function POST(request: Request) {
       message: `Welcome back, ${user.name}!`,
     });
 
-    // Set HTTP session cookie (valid for 7 days)
-    response.cookies.set("alfurqan_staff_session", JSON.stringify(safeUser), {
-      httpOnly: false, // accessible to client for instant UI state
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      maxAge: 60 * 60 * 24 * 7,
-      path: "/",
-    });
+    // Signed session cookie, unreadable by page scripts. The server checks it on every request.
+    response.cookies.set(SESSION_COOKIE, createSessionToken(user.id), sessionCookieOptions());
 
     return response;
   } catch (err: any) {

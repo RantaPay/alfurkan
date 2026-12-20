@@ -27,7 +27,7 @@ test("narration separates school fees, other items, and previous-term debt", () 
       { name: "3T Debt (Previous Term)", category: "Other", amount: 2500 },
     ],
   });
-  assert.equal(narration, "part payment of school fees, payment of Textbooks, payment of School Uniform, payment of 3rd Term 2025/2026");
+  assert.equal(narration, "part payment of school fees, full payment of Textbooks, full payment of School Uniform, payment of 3rd Term 2025/2026");
 });
 
 test("a smaller exam payment names the part payment and keeps the rest", () => {
@@ -51,5 +51,5 @@ test("cleared school fees and a single other item stay specific", () => {
       { name: "Previous Term Debt", category: "Other", amount: 1000 },
     ],
   });
-  assert.equal(narration, "full payment of school fees, payment of Sport Wears, payment of 1st Term 2026/2027");
+  assert.equal(narration, "full payment of school fees, full payment of Sport Wears, payment of 1st Term 2026/2027");
 });

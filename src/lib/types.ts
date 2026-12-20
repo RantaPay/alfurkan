@@ -26,7 +26,12 @@ export interface Student {
   parentName: string;
   parentPhone: string;
   parentEmail?: string;
+  /** What the student owes in all: school fees, items started this session, and any existing debt. */
   totalTermBill: number; // e.g. 180,000
+  /** The fee schedule figure on the student record. Tuition is worked out from it. */
+  feeBasis?: number;
+  /** A debt from before this system, as entered on the student's record. */
+  openingDebt?: number;
   totalPaid: number;
   balanceRemaining: number;
   status: PaymentStatus;
@@ -159,6 +164,8 @@ export interface SchoolProfile {
   feeScheduleHistory?: FeeScheduleHistoryEntry[];
   concessions?: ConcessionCategoryConfig;
   examFees?: Record<string, number>;
+  /** Notebook, Textbooks, School Uniform and Sport Wears prices. */
+  itemFees?: Record<string, number>;
 }
 
 export interface BankReconciliationItem {
@@ -193,4 +200,7 @@ export interface StaffUser {
   password?: string;
   title: string;
   avatar?: string;
+  /** Set by the server for the signed-in user and for staff listings. */
+  isSuperAdmin?: boolean;
+  permissions?: ("addStudents" | "editStudents" | "editReceipts" | "voidReceipts" | "editSettings")[];
 }

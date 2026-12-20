@@ -2,16 +2,19 @@
 import { useStudentSearch } from "@/features/students/useStudentSearch";
 
 import { isPaymentPeriod, type PaymentPeriod } from "@/lib/fee-ledger";
-import { allocatePeriodItems, calculatePeriodFeeBalance, isTermPeriod, type TermPeriod } from "@/lib/payment-period";
+import { allocatePeriodItems, isTermPeriod, type TermPeriod } from "@/lib/payment-period";
 import { getStudentFeeObligations } from "@/lib/student-importer";
 import { DEFAULT_EXAM_FEES } from "@/lib/exam-fees";
+import { DEFAULT_ITEM_FEES, overpaidLines, schoolFeeObligations, studentAccount, type OpeningDebt } from "@/lib/student-account";
 import { ClassFeeConfig, ConcessionCategoryConfig, FeeCategory, Receipt, ReceiptItem, Student } from "@/lib/types";
 import confetti from "canvas-confetti";
-import { findMatchingReceipt } from "@/lib/receipt-duplicate";
-import { loadJson, outboxAsReceipt, readOutbox, readSnapshot, saveOutbox } from "@/lib/offline/store";
-import { shouldUseSnapshot } from "@/lib/offline/sync-result";
-import { syncOutbox } from "@/lib/offline/sync";
-import { openOffline } from "@/lib/offline/connection";
+import { loadJson } from "@/lib/api";
+// Offline receipts are switched off for now. Restore these with the offline code below.
+// import { findMatchingReceipt } from "@/lib/receipt-duplicate";
+// import { outboxAsReceipt, readOutbox, readSnapshot, saveOutbox } from "@/lib/offline/store";
+// import { shouldUseSnapshot } from "@/lib/offline/sync-result";
+// import { syncOutbox } from "@/lib/offline/sync";
+// import { openOffline } from "@/lib/offline/connection";
 import { currentPath, receiptHref } from "@/lib/return-path";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -83,6 +86,9 @@ export function useReceiptForm({
   >([]);
   const [feeStructure, setFeeStructure] = useState<ClassFeeConfig[]>([]);
   const [examFees, setExamFees] = useState<Record<string, number>>({ ...DEFAULT_EXAM_FEES });
+  const [itemFees, setItemFees] = useState<Record<string, number>>({ ...DEFAULT_ITEM_FEES });
+  // Lines that pay more than is left on an item or debt, shown for confirmation before issuing.
+  const [overpayWarning, setOverpayWarning] = useState<{ name: string; amount: number; remaining: number }[] | null>(null);
   const [concessions, setConcessions] = useState<ConcessionCategoryConfig | undefined>(undefined);
   const [activeTerm, setActiveTerm] = useState<TermPeriod>("1st Term");
   const [activeSession, setActiveSession] = useState("");
@@ -91,6 +97,7 @@ export function useReceiptForm({
     studentId: string;
     session: string;
     receipts: Receipt[];
+    allReceipts: Receipt[];
   } | null>(null);
 
   // Reset receiving date to today and load bank accounts whenever modal opens
@@ -106,6 +113,7 @@ export function useReceiptForm({
             }
             setConcessions(d.school?.concessions);
             setExamFees({ ...DEFAULT_EXAM_FEES, ...(d.school?.examFees || {}) });
+            setItemFees({ ...DEFAULT_ITEM_FEES, ...(d.school?.itemFees || {}) });
             setActiveTerm(isTermPeriod(d.school?.currentTerm) ? d.school.currentTerm : "1st Term");
             setPaymentPeriod(isPaymentPeriod(d.school?.currentTerm) ? d.school.currentTerm : "1st Term");
             setActiveSession((d.school?.currentSession || "").replace(/\bAcademic\s*/gi, "").trim());
@@ -133,11 +141,10 @@ export function useReceiptForm({
     loadJson(`/api/receipts?studentId=${encodeURIComponent(studentId)}`)
       .then(async (data) => {
         if (cancelled || !data.success) return;
-        const queued = (await readOutbox())
-          .filter((entry) => entry.status !== "synced" && entry.status !== "reprint" && entry.payload.studentId === studentId)
-          .map(outboxAsReceipt);
-        const receipts = [...queued, ...(data.receipts || [])].filter((receipt: Receipt) => !activeSession || receipt.session === activeSession);
-        setPaidLedger({ studentId, session: activeSession, receipts });
+        // Offline receipts waiting to sync were added here; offline use is switched off for now.
+        const allReceipts: Receipt[] = (data.receipts || []).filter((receipt: Receipt) => !receipt.isVoided);
+        const receipts = allReceipts.filter((receipt) => !activeSession || receipt.session === activeSession);
+        setPaidLedger({ studentId, session: activeSession, receipts, allReceipts });
       })
       .catch(() => { });
 
@@ -153,29 +160,45 @@ export function useReceiptForm({
     paidLedger.session === activeSession
   );
   const priorReceipts = isLedgerReady && selectedStudent ? paidLedger?.receipts || [] : [];
+  const debtReceipts = isLedgerReady && selectedStudent ? paidLedger?.allReceipts || [] : [];
+  const openingDebt: OpeningDebt | null = selectedStudent?.openingDebt
+    ? { amount: selectedStudent.openingDebt }
+    : null;
+  const prices = { examFees, itemFees };
 
-  // Preview the same category-specific allocation the server will persist.
+  // Preview the same allocation and balances the server will save.
   const obligations = selectedStudent
     ? getStudentFeeObligations(
       selectedStudent.fullName,
       selectedStudent.class,
       feeStructure,
       concessions,
-      selectedStudent.totalTermBill
+      selectedStudent.feeBasis ?? selectedStudent.totalTermBill
     )
     : { Tuition: 0, Books: 0, Uniform: 0, PTA: 0 };
-  const currentLedger = calculatePeriodFeeBalance(obligations, priorReceipts, paymentPeriod, activeTerm, selectedStudent?.class);
-  const projectedItems = allocatePeriodItems(items, paymentPeriod, activeTerm, obligations, priorReceipts, selectedStudent?.class);
-  const projectedLedger = calculatePeriodFeeBalance(obligations, [
-    ...priorReceipts, { term: paymentPeriod, amountPaid: totalAmount, items: projectedItems },
-  ], paymentPeriod, activeTerm, selectedStudent?.class);
-  const studentTotalBill = currentLedger.totalBill;
-  const currentAllocatedTotal = currentLedger.totalPaid;
-  const currentBalance = currentLedger.balanceRemaining;
+  const accountInput = { obligations, period: paymentPeriod, activeTerm, className: selectedStudent?.class, prices, openingDebt };
+  const currentAccount = studentAccount({ ...accountInput, sessionReceipts: priorReceipts, debtReceipts });
+  const projectedItems = allocatePeriodItems(items, paymentPeriod, activeTerm, schoolFeeObligations(obligations), priorReceipts, selectedStudent?.class);
+  const projectedReceipt = { term: paymentPeriod, amountPaid: totalAmount, items: projectedItems, timestamp: new Date().toISOString() };
+  const projectedLedger = studentAccount({
+    ...accountInput,
+    sessionReceipts: [...priorReceipts, projectedReceipt],
+    debtReceipts: [...debtReceipts, projectedReceipt],
+  });
+  const studentTotalBill = currentAccount.totalBill;
+  const currentAllocatedTotal = currentAccount.totalPaid;
+  const currentBalance = currentAccount.balanceRemaining;
   const projectedBalance = projectedLedger.balanceRemaining;
-  const willBeFull = studentTotalBill > 0 && projectedBalance === 0;
+  const willBeFull = projectedLedger.totalBill > 0 && projectedBalance === 0;
+  // Everything still owed on items and the existing debt, before this receipt.
+  const outstandingItems = [
+    ...currentAccount.items.filter((item) => item.balance > 0).map((item) => ({ name: item.name, balance: item.balance })),
+    ...(currentAccount.debt && currentAccount.debt.balance > 0 ? [{ name: "Previous Term Debt", balance: currentAccount.debt.balance }] : []),
+  ];
+  const lineContext = { sessionReceipts: priorReceipts, debtReceipts, prices, openingDebt };
 
   const handleAddItem = (category: FeeCategory, defaultName: string, defaultAmount: number) => {
+    setOverpayWarning(null);
     setItems((prev) => [
       ...prev,
       { name: defaultName, category, amount: defaultAmount },
@@ -187,12 +210,13 @@ export function useReceiptForm({
   };
 
   const handleUpdateItemAmount = (index: number, newAmount: number) => {
+    setOverpayWarning(null);
     setItems((prev) =>
       prev.map((item, idx) => (idx === index ? { ...item, amount: newAmount } : item))
     );
   };
 
-  const handleSubmit = async (e?: React.FormEvent, allowDuplicateOverride = false) => {
+  const handleSubmit = async (e?: React.FormEvent, allowDuplicateOverride = false, allowOverpay = false) => {
     if (e) e.preventDefault();
     if (isSubmitting || isCheckingDuplicate) return;
 
@@ -222,6 +246,16 @@ export function useReceiptForm({
       return;
     }
 
+    // Warn before issuing when a line pays more than is left on an item or the existing debt.
+    if (!allowOverpay && selectedStudent && !effectivelyExternal) {
+      const overpaid = overpaidLines(items, lineContext);
+      if (overpaid.length) {
+        setOverpayWarning(overpaid);
+        return;
+      }
+    }
+    setOverpayWarning(null);
+
     const duplicateQuery = {
       studentName: payerName,
       regNumber: selectedStudent ? selectedStudent.regNumber : "N/A",
@@ -235,22 +269,7 @@ export function useReceiptForm({
     if (!allowDuplicateOverride) {
       setIsCheckingDuplicate(true);
       try {
-        const snapshot = await readSnapshot();
-        const queued = (await readOutbox()).filter((entry) => entry.status !== "synced" && entry.status !== "reprint").map(outboxAsReceipt);
-        const snapshotMatch = findMatchingReceipt([...(snapshot?.receipts || []), ...queued], duplicateQuery);
-        if (snapshotMatch) {
-          setDetectedDuplicate({
-            id: snapshotMatch.id || snapshotMatch.receiptNumber || "pending",
-            receiptNumber: snapshotMatch.receiptNumber || "Pending",
-            studentName: snapshotMatch.studentName,
-            regNumber: snapshotMatch.regNumber,
-            amountPaid: snapshotMatch.amountPaid,
-            date: snapshotMatch.date,
-            feePurpose: (snapshotMatch.items || []).map((item) => item.name).join(", "),
-          });
-          setIsCheckingDuplicate(false);
-          return;
-        }
+        // Offline: the saved copy and waiting receipts were checked here first. Switched off for now.
         const checkRes = await fetch("/api/receipts/check-duplicate", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -263,7 +282,7 @@ export function useReceiptForm({
           return;
         }
       } catch (err) {
-        if (!shouldUseSnapshot(err, navigator.onLine)) console.warn("Duplicate check error:", err);
+        console.warn("Duplicate check error:", err);
       } finally {
         setIsCheckingDuplicate(false);
       }
@@ -289,27 +308,10 @@ export function useReceiptForm({
       provisionalBalance: projectedBalance,
     };
 
-    const queueOffline = async () => {
-      const clientReceiptId = crypto.randomUUID();
-      const provisionalRef = `PENDING-${clientReceiptId.replace(/-/g, "").slice(0, 8).toUpperCase()}`;
-      await saveOutbox({
-        clientReceiptId,
-        provisionalRef,
-        createdAt: new Date().toISOString(),
-        status: "waiting",
-        payload: { ...payload, clientReceiptId },
-        provisionalBill: studentTotalBill,
-        provisionalBalance: projectedBalance,
-      });
-      window.dispatchEvent(new Event("alfurqan-offline"));
-      void syncOutbox();
-      onClose();
-      const pendingHref = receiptHref(clientReceiptId, currentPath(pathname || "/", searchParams));
-      if (!openOffline(pendingHref)) router.push(pendingHref);
-    };
-
+    // Offline receipts were queued here and synced later. Switched off for now:
+    // const queueOffline = async () => { ... saveOutbox(...); syncOutbox(); ... };
     if (!navigator.onLine) {
-      await queueOffline();
+      setErrorMessage("No internet connection. Connect and try again: the receipt was not issued.");
       return;
     }
 
@@ -345,19 +347,16 @@ export function useReceiptForm({
       }
 
       onClose();
-      const savedHref = receiptHref(data.receipt.id, currentPath(pathname || "/", searchParams));
-      if (!openOffline(savedHref)) router.push(savedHref);
+      router.push(receiptHref(data.receipt.id, currentPath(pathname || "/", searchParams)));
     } catch (err: any) {
-      if (shouldUseSnapshot(err, navigator.onLine)) {
-        await queueOffline();
-        return;
-      }
-      setErrorMessage(err.message || "An error occurred while issuing receipt.");
+      setErrorMessage(err instanceof TypeError
+        ? "The connection dropped. Check the Receipts list before trying again, in case it was issued."
+        : err.message || "An error occurred while issuing receipt.");
     } finally {
       setIsSubmitting(false);
     }
   };
 
 
-  return { searchQuery, setSearchQuery, searchResults, searchError, isSearching, selectedStudent, setSelectedStudent, depositorName, setDepositorName, depositorPhone, setDepositorPhone, isExternalPayer, setIsExternalPayer, externalPayerName, setExternalPayerName, externalCategory, setExternalCategory, paymentMethod, setPaymentMethod, receivingBank, setReceivingBank, receivingDate, setReceivingDate, bankReference, setBankReference, notes, setNotes, isSubmitting, errorMessage, detectedDuplicate, setDetectedDuplicate, isCheckingDuplicate, items, setItems, examFees, priorReceipts, configuredBanks, activeTerm, activeSession, paymentPeriod, setPaymentPeriod, totalAmount, isLedgerReady, obligations, projectedLedger, studentTotalBill, currentAllocatedTotal, currentBalance, projectedBalance, willBeFull, handleAddItem, handleRemoveItem, handleUpdateItemAmount, handleSubmit, isOpen, onClose };
+  return { itemFees, openingDebt, debtReceipts, lineContext, outstandingItems, currentAccount, overpayWarning, setOverpayWarning, searchQuery, setSearchQuery, searchResults, searchError, isSearching, selectedStudent, setSelectedStudent, depositorName, setDepositorName, depositorPhone, setDepositorPhone, isExternalPayer, setIsExternalPayer, externalPayerName, setExternalPayerName, externalCategory, setExternalCategory, paymentMethod, setPaymentMethod, receivingBank, setReceivingBank, receivingDate, setReceivingDate, bankReference, setBankReference, notes, setNotes, isSubmitting, errorMessage, detectedDuplicate, setDetectedDuplicate, isCheckingDuplicate, items, setItems, examFees, priorReceipts, configuredBanks, activeTerm, activeSession, paymentPeriod, setPaymentPeriod, totalAmount, isLedgerReady, obligations, projectedLedger, studentTotalBill, currentAllocatedTotal, currentBalance, projectedBalance, willBeFull, handleAddItem, handleRemoveItem, handleUpdateItemAmount, handleSubmit, isOpen, onClose };
 }

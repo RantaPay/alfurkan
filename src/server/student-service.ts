@@ -1,13 +1,11 @@
-import { calculatePeriodFeeBalance, isTermPeriod } from "@/lib/payment-period";
 import { prisma } from "@/lib/prisma";
-import {
-  getStudentFeeObligations
-} from "@/lib/student-importer";
+import { readOpeningDebts } from "@/lib/student-account";
 import {
   Student
 } from "@/lib/types";
 import { Prisma } from "@prisma/client";
-import { parseBillingConfiguration } from "./billing-config";
+import { accountReceipts, accountSettings, refreshStudentTotals, studentRecord } from "./account-service";
+import { getExtras, updateStoredExtras } from "./school-extras";
 
 import { formatStudent } from "./formatters";
 
@@ -37,12 +35,15 @@ export async function getStudents(
     where.status = statusFilter;
   }
 
-  const students = await prisma.student.findMany({
-    where,
-    orderBy: { createdAt: "desc" },
-  });
+  const [students, extras] = await Promise.all([
+    prisma.student.findMany({
+      where,
+      orderBy: { createdAt: "desc" },
+    }),
+    getExtras(),
+  ]);
 
-  return students.map(formatStudent);
+  return students.map((student) => formatStudent(student, extras.openingDebts[student.id]?.amount));
 }
 
 export async function getDistinctClassLevels(): Promise<string[]> {
@@ -93,7 +94,9 @@ export async function getStudentById(id: string): Promise<Student | null> {
   const student = await prisma.student.findUnique({
     where: { id },
   });
-  return student ? formatStudent(student) : null;
+  if (!student) return null;
+  const extras = await getExtras();
+  return formatStudent(student, extras.openingDebts[student.id]?.amount);
 }
 
 export async function getStudentByRegNumber(regNumber: string): Promise<Student | null> {
@@ -103,7 +106,9 @@ export async function getStudentByRegNumber(regNumber: string): Promise<Student 
       regNumber: { equals: clean, mode: "insensitive" },
     },
   });
-  return student ? formatStudent(student) : null;
+  if (!student) return null;
+  const extras = await getExtras();
+  return formatStudent(student, extras.openingDebts[student.id]?.amount);
 }
 
 // Student Creation & Bulk Import
@@ -142,7 +147,7 @@ async function nextGeneratedRegNumber(): Promise<string> {
   return `${prefix}${String(highest + 1).padStart(4, "0")}`;
 }
 
-export async function createStudent(input: any): Promise<Student> {
+export async function createStudent(input: any, operator = "Accounts Staff"): Promise<Student> {
   let regNumber = input.regNumber?.trim();
   if (regNumber) {
     const taken = await prisma.student.findFirst({
@@ -181,7 +186,7 @@ export async function createStudent(input: any): Promise<Student> {
   await prisma.auditLog.create({
     data: {
       action: "STUDENT_ENROLLED",
-      performedBy: "Accounts Staff",
+      performedBy: operator,
       details: JSON.stringify({
         studentId: student.id,
         regNumber: student.regNumber,
@@ -197,7 +202,8 @@ export async function createStudent(input: any): Promise<Student> {
 // Creates students from a list. A reg number that already exists is skipped and reported,
 // never overwritten (the spreadsheet import at /api/students/import is the update path).
 export async function importStudentsBulk(
-  studentsList: any[]
+  studentsList: any[],
+  operator = "Accounts Staff"
 ): Promise<{ created: Student[]; skipped: { regNumber: string; fullName: string; reason: string }[] }> {
   const created: Student[] = [];
   const skipped: { regNumber: string; fullName: string; reason: string }[] = [];
@@ -257,7 +263,7 @@ export async function importStudentsBulk(
     await prisma.auditLog.create({
       data: {
         action: "STUDENTS_BULK_IMPORTED",
-        performedBy: "Accounts Staff",
+        performedBy: operator,
         details: JSON.stringify({ count: created.length, skipped: skipped.length }),
       },
     });
@@ -297,27 +303,17 @@ export async function updateStudent(
   if (updates.parentEmail !== undefined) dataToUpdate.parentEmail = updates.parentEmail?.trim() || null;
 
   const school = await prisma.schoolProfile.findUnique({ where: { id: "default" } });
-  const { feeStructure, concessions } = parseBillingConfiguration(school);
+  const settings = accountSettings(school);
 
   const nextName = updates.fullName?.trim() || current.fullName;
   const nextClass = updates.class?.trim() || current.class;
+  // An edited bill is the student's fee schedule figure: school fees are worked out from it.
   const fallbackBill = updates.totalTermBill === undefined
     ? current.totalTermBill
     : Number(updates.totalTermBill) || 0;
-  const obligations = getStudentFeeObligations(nextName, nextClass, feeStructure, concessions, fallbackBill);
-  const newBill = Object.values(obligations).reduce((sum, amount) => sum + amount, 0);
-  const currentSession = (school?.currentSession || "2026/2027 Session").replace(/\bAcademic\s*/gi, "").trim();
-  const currentTerm = isTermPeriod(school?.currentTerm) ? school.currentTerm : "1st Term";
-  const currentReceipts = await prisma.receipt.findMany({
-    where: { studentId: id, session: currentSession, isVoided: false },
-    include: { items: true },
-  });
-  const ledger = calculatePeriodFeeBalance(obligations, currentReceipts, currentTerm, currentTerm, nextClass);
-  const { totalPaid: newPaid, balanceRemaining: newBalance } = ledger;
-  dataToUpdate.totalTermBill = newBill;
-  dataToUpdate.totalPaid = newPaid;
-  dataToUpdate.balanceRemaining = newBalance;
-  dataToUpdate.status = ledger.status;
+  const receipts = await accountReceipts(prisma, id, settings);
+  const { data } = studentRecord({ id, fullName: nextName, class: nextClass, totalTermBill: fallbackBill }, settings, receipts, fallbackBill);
+  Object.assign(dataToUpdate, data);
 
   const updated = await prisma.student.update({
     where: { id },
@@ -340,7 +336,8 @@ export async function updateStudent(
     },
   });
 
-  return formatStudent(updated);
+  const extras = await getExtras();
+  return formatStudent(updated, extras.openingDebts[id]?.amount);
 }
 
 export async function deleteStudent(id: string, operator?: string): Promise<boolean> {
@@ -517,4 +514,47 @@ export async function autoPromoteAllStudents(
   });
 
   return { success: true, updatedCount: updates.length, breakdown };
+}
+
+/**
+ * Sets the debt a student owed before this system. 0 removes it.
+ * Previous-debt payments made from the day it was first entered reduce it.
+ */
+export async function setOpeningDebt(studentId: string, amount: number, operator = "Accounts Staff"): Promise<Student> {
+  const value = Math.round((Number(amount) || 0) * 100) / 100;
+  if (!Number.isFinite(value) || value < 0) throw new StudentInputError("Enter a debt of ₦0 or more.");
+
+  return prisma.$transaction(async (tx) => {
+    // Same lock as receipts, so a debt change and a payment cannot overlap.
+    await tx.$queryRaw`SELECT true AS locked FROM pg_advisory_xact_lock(hashtext('alfurqan-receipt-ledger'))`;
+    const student = await tx.student.findUnique({ where: { id: studentId }, select: { id: true, regNumber: true, fullName: true } });
+    if (!student) throw new StudentInputError("Student not found", 404);
+
+    let previous = 0;
+    const now = new Date().toISOString();
+    await updateStoredExtras((stored) => {
+      const debts = readOpeningDebts(stored._openingDebts);
+      previous = debts[studentId]?.amount || 0;
+      if (value > 0) {
+        debts[studentId] = { amount: value, since: debts[studentId]?.since || now, updatedAt: now, updatedBy: operator };
+      } else {
+        delete debts[studentId];
+      }
+      return { ...stored, _openingDebts: debts };
+    }, tx);
+
+    const school = await tx.schoolProfile.findUnique({ where: { id: "default" } });
+    const updated = await refreshStudentTotals(tx, studentId, accountSettings(school));
+
+    if (previous !== value) {
+      await tx.auditLog.create({
+        data: {
+          action: "STUDENT_DEBT_UPDATED",
+          performedBy: operator,
+          details: JSON.stringify({ studentId, regNumber: student.regNumber, fullName: student.fullName, previousDebt: previous, newDebt: value }),
+        },
+      });
+    }
+    return formatStudent(updated, value);
+  });
 }

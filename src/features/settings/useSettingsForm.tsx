@@ -1,8 +1,10 @@
 "use client";
 import { useConfirmation } from "@/components/ui/confirmation";
 
-import { loadJson } from "@/lib/offline/store";
+import { loadJson } from "@/lib/api";
+import { useAuth, type StaffPermission } from "@/lib/auth-context";
 import { DEFAULT_EXAM_FEES } from "@/lib/exam-fees";
+import { DEFAULT_ITEM_FEES } from "@/lib/student-account";
 import { DEFAULT_CONCESSIONS } from "@/lib/student-importer";
 import {
   BankAccountConfig,
@@ -17,6 +19,9 @@ export type SettingsTab = "identity" | "banks" | "fees" | "staff";
 
 export function useSettingsForm() {
   const { confirmation, requestConfirmation } = useConfirmation();
+  const { user, can } = useAuth();
+  const isSuperAdmin = Boolean(user?.isSuperAdmin);
+  const canEditSettings = can("editSettings");
   const [loadError, setLoadError] = useState("");
   const [loadRevision, setLoadRevision] = useState(0);
   const reloadSettings = () => setLoadRevision(value => value + 1);
@@ -48,6 +53,7 @@ export function useSettingsForm() {
     feeStructure: [],
     concessions: DEFAULT_CONCESSIONS,
     examFees: { ...DEFAULT_EXAM_FEES },
+    itemFees: { ...DEFAULT_ITEM_FEES },
   });
 
   // Staff users state
@@ -98,6 +104,8 @@ export function useSettingsForm() {
   const [isSnapshotModalOpen, setIsSnapshotModalOpen] = useState(false);
   const [savingFees, setSavingFees] = useState(false);
   const [savingExamFees, setSavingExamFees] = useState(false);
+  const [savingItemFees, setSavingItemFees] = useState(false);
+  const [savingPermissionFor, setSavingPermissionFor] = useState("");
   const [savingConcessions, setSavingConcessions] = useState(false);
 
   // Load Settings and Staff
@@ -106,9 +114,10 @@ export function useSettingsForm() {
       try {
         setLoading(true);
         setLoadError("");
+        // Only the main administrator manages staff accounts.
         const [settingsData, staffData] = await Promise.all([
           loadJson("/api/settings"),
-          loadJson("/api/staff"),
+          isSuperAdmin ? loadJson("/api/staff") : Promise.resolve({ success: false, users: [] }),
         ]);
 
         if (!settingsData.success || !settingsData.school) throw new Error(settingsData.error || "Unable to load settings. Reload this page to try again.");
@@ -130,7 +139,7 @@ export function useSettingsForm() {
     };
 
     fetchData();
-  }, [loadRevision]);
+  }, [loadRevision, isSuperAdmin]);
 
   const showNotification = (msg: string) => {
     setErrorMessage("");
@@ -424,6 +433,58 @@ export function useSettingsForm() {
     }
   };
 
+  const handleItemFeeChange = (name: string, amount: number) => {
+    setSchool({ ...school, itemFees: { ...DEFAULT_ITEM_FEES, ...(school.itemFees || {}), [name]: amount } });
+  };
+
+  const handleSaveItemFees = async () => {
+    setErrorMessage("");
+    setSavingItemFees(true);
+    try {
+      const res = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ itemFees: { ...DEFAULT_ITEM_FEES, ...(school.itemFees || {}) } }),
+      });
+      const data = await res.json();
+      if (data.success && data.school) {
+        setSchool(data.school);
+        showNotification("Item prices saved. Student balances now use the new prices.");
+      } else {
+        setErrorMessage("Failed to save item prices: " + (data.error || "Unknown error"));
+      }
+    } catch (err) {
+      console.error(err);
+      setErrorMessage("Network error saving item prices");
+    } finally {
+      setSavingItemFees(false);
+    }
+  };
+
+  const handleTogglePermission = async (target: StaffUser, permission: StaffPermission) => {
+    const current = target.permissions || [];
+    const next = current.includes(permission) ? current.filter((item) => item !== permission) : [...current, permission];
+    setErrorMessage("");
+    setSavingPermissionFor(target.id);
+    try {
+      const res = await fetch("/api/staff", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: target.id, permissions: next }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setStaffUsers((prev) => prev.map((item) => item.id === target.id ? { ...item, permissions: data.permissions } : item));
+      } else {
+        setErrorMessage(data.error || "Unable to change access.");
+      }
+    } catch {
+      setErrorMessage("Network error changing access");
+    } finally {
+      setSavingPermissionFor("");
+    }
+  };
+
   const handleSaveConcessions = async () => {
     setErrorMessage("");
     setSavingConcessions(true);
@@ -478,17 +539,17 @@ export function useSettingsForm() {
     setStaffModalData({
       name: "",
       email: "",
-      role: "Admin",
+      role: "Accountant",
       password: "",
-      title: "School Administrator",
+      title: "Accounts Staff",
     });
     setIsStaffModalOpen(true);
   };
 
   const handleSaveStaff = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!staffModalData.name.trim() || !staffModalData.email.trim() || !staffModalData.password.trim()) {
-      setErrorMessage("Name, email address, and password are required.");
+    if (!staffModalData.email.trim() || !staffModalData.password.trim()) {
+      setErrorMessage("Email address and password are required.");
       return;
     }
 
@@ -497,11 +558,9 @@ export function useSettingsForm() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name: staffModalData.name.trim(),
+          name: staffModalData.name.trim() || undefined,
           email: staffModalData.email.trim().toLowerCase(),
-          role: staffModalData.role,
-          password: staffModalData.password.trim(),
-          title: staffModalData.title.trim() || "School Administrator",
+          password: staffModalData.password,
         }),
       });
       const data = await res.json();
@@ -510,7 +569,7 @@ export function useSettingsForm() {
         // Refresh staff list
         const refreshed = await fetch("/api/staff").then((r) => r.json());
         if (refreshed.success) setStaffUsers(refreshed.users);
-        showNotification("Administrator account created successfully.");
+        showNotification("Staff account created. Turn on any access they need below.");
       } else {
         setErrorMessage("Failed to save: " + (data.error || "Unknown error"));
       }
@@ -582,5 +641,5 @@ export function useSettingsForm() {
   };
 
 
-  return { loadError, reloadSettings, confirmation, errorMessage, activeTab, setActiveTab, school, setSchool, staffUsers, loading, saving, savedSuccess, statusMessage, isBankModalOpen, setIsBankModalOpen, editingBankIndex, bankModalData, setBankModalData, isStaffModalOpen, setIsStaffModalOpen, staffModalData, setStaffModalData, isResetPasswordModalOpen, setIsResetPasswordModalOpen, resetTargetUser, newPasswordInput, setNewPasswordInput, isSavingPassword, feeRevisionNote, setFeeRevisionNote, selectedHistorySnapshot, setSelectedHistorySnapshot, isSnapshotModalOpen, setIsSnapshotModalOpen, savingFees, savingExamFees, savingConcessions, handleExamFeeChange, handleSaveExamFees, syncSchoolToDb, handleLogoUpload, handleSaveSettings, handleOpenAddBank, handleOpenEditBank, handleSaveBankModal, handleDeleteBank, handleSetDefaultBank, handleFeeChange, handleAddClassLevel, handleRemoveClassLevel, handleLoadAllSchoolClasses, handleSaveFeeSchedule, handleSaveConcessions, handleRestoreSnapshot, handleOpenAddStaff, handleSaveStaff, handleOpenResetPassword, handleSaveResetPassword, handleDeleteStaff };
+  return { isSuperAdmin, canEditSettings, currentUserId: user?.id || "", savingItemFees, savingPermissionFor, handleItemFeeChange, handleSaveItemFees, handleTogglePermission, loadError, reloadSettings, confirmation, errorMessage, activeTab, setActiveTab, school, setSchool, staffUsers, loading, saving, savedSuccess, statusMessage, isBankModalOpen, setIsBankModalOpen, editingBankIndex, bankModalData, setBankModalData, isStaffModalOpen, setIsStaffModalOpen, staffModalData, setStaffModalData, isResetPasswordModalOpen, setIsResetPasswordModalOpen, resetTargetUser, newPasswordInput, setNewPasswordInput, isSavingPassword, feeRevisionNote, setFeeRevisionNote, selectedHistorySnapshot, setSelectedHistorySnapshot, isSnapshotModalOpen, setIsSnapshotModalOpen, savingFees, savingExamFees, savingConcessions, handleExamFeeChange, handleSaveExamFees, syncSchoolToDb, handleLogoUpload, handleSaveSettings, handleOpenAddBank, handleOpenEditBank, handleSaveBankModal, handleDeleteBank, handleSetDefaultBank, handleFeeChange, handleAddClassLevel, handleRemoveClassLevel, handleLoadAllSchoolClasses, handleSaveFeeSchedule, handleSaveConcessions, handleRestoreSnapshot, handleOpenAddStaff, handleSaveStaff, handleOpenResetPassword, handleSaveResetPassword, handleDeleteStaff };
 }
