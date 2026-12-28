@@ -208,9 +208,12 @@ export async function readOfflineApi(url: string): Promise<{ success: true; [key
       to: parsed.searchParams.get("to") || undefined,
     };
     const byStudent = new Map(snapshot.students.map((student) => [student.id, { ...student, receipts: [] as Receipt[] }]));
+    const unlinked: Receipt[] = [];
     for (const receipt of receipts) {
-      if (receipt.isVoided || !receipt.studentId) continue;
-      byStudent.get(receipt.studentId)?.receipts.push(receipt);
+      if (receipt.isVoided) continue;
+      const student = receipt.studentId ? byStudent.get(receipt.studentId) : undefined;
+      if (student) student.receipts.push(receipt);
+      else unlinked.push(receipt);
     }
     const report = buildAccountReport(
       Array.from(byStudent.values()).map((student) => ({
@@ -237,6 +240,8 @@ export async function readOfflineApi(url: string): Promise<{ success: true; [key
       })),
       snapshot.school,
       query,
+      {},
+      unlinked.map((receipt) => ({ ...receipt, items: receipt.items || [] })),
     );
     return { success: true, summary: report.summary, students: report.rows, options: report.options, applied: report.applied, school: snapshot.school };
   }

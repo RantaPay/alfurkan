@@ -3,7 +3,7 @@ import { useApiResource } from "@/features/shared/useApiResource";
 import { usePrivacy } from "@/features/shared/usePrivacy";
 import type { AccountReportApplied, AccountReportOptions, ReportStudentRow } from "@/lib/report-query";
 import type { ReportSummary, SchoolProfile } from "@/lib/types";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { usePageQuery } from "@/features/shared/usePageQuery";
 import { exportReportExcel, exportReportPDF } from "./export-report";
 
@@ -23,13 +23,13 @@ const EMPTY_OPTIONS: AccountReportOptions = {
   terms: ["ALL", "1st Term", "2nd Term", "3rd Term", "Whole Session"],
 };
 
-const TERMS = new Set(["", "ALL", "1st Term", "2nd Term", "3rd Term", "Whole Session"]);
+const TERMS = new Set(["ALL", "1st Term", "2nd Term", "3rd Term", "Whole Session"]);
 const REPORT_STATUSES = new Set(["ALL", "FULL", "PARTIAL", "UNPAID"]);
 const day = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : "";
 
 export function useReport() {
   const [filters, updateFilters] = usePageQuery({
-    term: "",
+    term: "ALL",
     class: "ALL",
     arm: "ALL",
     bank: "ALL",
@@ -38,7 +38,7 @@ export function useReport() {
     from: "",
     to: "",
   });
-  const term = TERMS.has(filters.term) ? filters.term : "";
+  const term = TERMS.has(filters.term) ? filters.term : "ALL";
   const classFilter = filters.class || "ALL";
   const armFilter = filters.arm || "ALL";
   const bankFilter = filters.bank || "ALL";
@@ -57,7 +57,7 @@ export function useReport() {
   const { hideSensitive, toggleSensitive } = usePrivacy();
 
   const params = new URLSearchParams({ view: "accounts" });
-  if (term) params.set("term", term);
+  params.set("term", term);
   if (classFilter !== "ALL") params.set("class", classFilter);
   if (armFilter !== "ALL") params.set("arm", armFilter);
   if (bankFilter !== "ALL") params.set("bank", bankFilter);
@@ -73,13 +73,6 @@ export function useReport() {
   const school = data?.school || null;
   const options = data?.options || EMPTY_OPTIONS;
   const applied = data?.applied;
-  const defaultTerm = ["1st Term", "2nd Term", "3rd Term"].includes(school?.currentTerm || "")
-    ? school?.currentTerm || ""
-    : applied?.term || "";
-
-  useEffect(() => {
-    if (!term && applied?.term) setTerm(applied.term);
-  }, [applied?.term, term]);
 
   const handleResetFilters = () => {
     updateFilters({
@@ -90,11 +83,11 @@ export function useReport() {
       fee: "ALL",
       from: "",
       to: "",
-      term: defaultTerm || "1st Term",
+      term: "ALL",
     });
   };
 
-  const hasActiveFilters = classFilter !== "ALL" || armFilter !== "ALL" || bankFilter !== "ALL" || statusFilter !== "ALL" || feeFilter !== "ALL" || fromDate !== "" || toDate !== "" || (Boolean(term) && Boolean(defaultTerm) && term !== defaultTerm);
+  const hasActiveFilters = classFilter !== "ALL" || armFilter !== "ALL" || bankFilter !== "ALL" || statusFilter !== "ALL" || feeFilter !== "ALL" || fromDate !== "" || toDate !== "" || term !== "ALL";
   const paymentSlice = bankFilter !== "ALL" || feeFilter !== "ALL" || fromDate !== "" || toDate !== "";
   const exportInput = {
     students,
@@ -105,7 +98,8 @@ export function useReport() {
     bankFilter,
     statusFilter,
     feeFilter,
-    term: applied?.term || term || "1st Term",
+    term: applied?.term || term,
+    billPeriod: applied?.billPeriod || "",
     fromDate,
     toDate,
     session: applied?.session || school?.currentSession || "",

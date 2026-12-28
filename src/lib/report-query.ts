@@ -1,7 +1,7 @@
-import { classLevelOrder, splitClassName } from "./class-placement";
+import { CLASS_LEVELS, classLevelOrder, splitClassName } from "./class-placement";
 import { isPaymentPeriod, type PaymentPeriod } from "./fee-ledger";
-import { isTermPeriod, type TermPeriod } from "./payment-period";
-import { studentAccount, type OpeningDebt } from "./student-account";
+import { isTermPeriod, sessionTuitionTerms, type TermPeriod } from "./payment-period";
+import { itemFamily, itemVariant, studentAccount, type OpeningDebt } from "./student-account";
 import { getStudentFeeObligations } from "./student-importer";
 import type { ClassFeeConfig, ConcessionCategoryConfig, PaymentStatus, ReportSummary, SchoolProfile } from "./types";
 export interface ReportReceiptSource {
@@ -16,6 +16,15 @@ export interface ReportReceiptSource {
   paymentMethod: string;
   bankName?: string | null;
   items: { name: string; category: string; amount: number; paymentTerm?: string | null }[];
+}
+
+/** A receipt with no current student: an outside payer, or a student who was later removed. */
+export interface ReportUnlinkedReceiptSource extends ReportReceiptSource {
+  regNumber: string;
+  studentName: string;
+  studentClass: string;
+  parentName: string;
+  parentPhone: string;
 }
 
 export interface ReportStudentSource {
@@ -50,6 +59,8 @@ export interface ReportReceiptRef {
 }
 
 export interface ReportStudentRow {
+  /** Only "student" rows are counted as students or carry a bill and balance. */
+  kind: "student" | "outside" | "removed";
   id: string;
   regNumber: string;
   fullName: string;
@@ -85,6 +96,8 @@ export interface AccountReportApplied {
   from: string;
   to: string;
   session: string;
+  /** The period that bills, balances and payment status are worked out for. */
+  billPeriod: PaymentPeriod;
 }
 
 const MONTHS: Record<string, number> = {
@@ -97,6 +110,11 @@ export function canonicalFeeName(item: { name?: string; category?: string }): st
   if (/previous\s*term\s*debt|\b3t\s*debt\b/i.test(name)) return "Previous Term Debt";
   if (item.category === "Tuition" || /tuition|school fees/i.test(name)) return "School Fees";
   if (/sport/i.test(name)) return "Sport Wears";
+  const family = itemFamily(name);
+  const variant = itemVariant(name);
+  if (family === "Uniform") return variant ? `Uniform (${variant})` : "School Uniform";
+  if (family === "Textbooks") return variant ? `Textbooks (${variant})` : "Textbooks";
+  if (family) return family;
   if (/\bahis\b/i.test(name)) return "AHIS";
   if (/\bwaec\s*ssce\b/i.test(name)) return "WAEC SSCE";
   if (/\bneco\s*ssce\b/i.test(name)) return "NECO SSCE";
@@ -105,7 +123,18 @@ export function canonicalFeeName(item: { name?: string; category?: string }): st
   if (!name && item.category === "Uniform") return "School Uniform";
   if (!name && item.category === "Books") return "Books";
   if (name.toUpperCase() === "CUSTOM") return "Other";
-  return name || item.category || "Other";
+  return name.replace(/\s+/g, " ") || item.category || "Other";
+}
+
+/** "School Uniform" covers Male and Female, and "Textbooks" covers Arts and Science. Every other fee matches itself. */
+export function feeMatches(line: { name?: string; category?: string }, fee: string): boolean {
+  if (!fee || fee === "ALL") return true;
+  const name = canonicalFeeName(line).toLowerCase();
+  const wanted = fee.trim().toLowerCase();
+  if (name === wanted) return true;
+  if (wanted === "school uniform") return name.startsWith("uniform (");
+  if (wanted === "textbooks") return name.startsWith("textbooks (");
+  return false;
 }
 
 export const STANDARD_FEE_FILTERS = [
@@ -154,58 +183,100 @@ export function sameAcademicSession(left: string, right: string): boolean {
   return clean(left) === clean(right);
 }
 
-function receiptLines(receipt: ReportReceiptSource) {
-  if (receipt.items.length) return receipt.items;
-  return [{ name: "Tuition / School Fees", category: "Tuition", amount: receipt.amountPaid, paymentTerm: receipt.term }];
+type ReportLine = { name: string; category: string; amount: number; term: string };
+
+/**
+ * A receipt's money by fee and term. The lines always add up to the amount paid:
+ * - a receipt without items was a school fees payment;
+ * - an older whole-session line is spread over terms the same way the student's account does it;
+ * - any amount the items do not explain is kept as "Not itemised" instead of being lost.
+ */
+function receiptLines(receipt: ReportReceiptSource, className: string, activeTerm: TermPeriod): ReportLine[] {
+  const items = receipt.items.length
+    ? receipt.items
+    : [{ name: "Tuition / School Fees", category: "Tuition", amount: receipt.amountPaid, paymentTerm: receipt.term }];
+  const lines: ReportLine[] = [];
+  for (const item of items) {
+    const term = item.paymentTerm || receipt.term;
+    const amount = Number(item.amount) || 0;
+    const line = { name: item.name, category: item.category };
+    if (term !== "Whole Session") {
+      lines.push({ ...line, amount, term });
+    } else if (item.category === "Tuition") {
+      const terms = sessionTuitionTerms(className);
+      const cents = Math.round(amount * 100);
+      terms.forEach((name, index) => lines.push({
+        ...line,
+        amount: (Math.floor(cents / terms.length) + (index < cents % terms.length ? 1 : 0)) / 100,
+        term: name,
+      }));
+    } else {
+      lines.push({ ...line, amount, term: activeTerm });
+    }
+  }
+  const unexplained = roundMoney((Number(receipt.amountPaid) || 0) - lines.reduce((sum, line) => sum + line.amount, 0));
+  if (unexplained !== 0) {
+    lines.push({ name: "Not itemised", category: "Other", amount: unexplained, term: isTermPeriod(receipt.term) ? receipt.term : activeTerm });
+  }
+  return lines;
 }
 
-function lineTerm(line: { paymentTerm?: string | null }, receiptTerm: string): string {
-  return line.paymentTerm || receiptTerm;
-}
-
+/** The one bank (or Cash) a receipt belongs to, so no payment is counted under two banks. */
 export function receiptBankLabel(receipt: Pick<ReportReceiptSource, "bankName" | "paymentMethod">): string {
-  const name = (receipt.bankName || "").trim();
-  if (receipt.paymentMethod.toLowerCase() === "cash" && (!name || name.toLowerCase() === "cash")) return "Cash";
-  return name || "Unspecified";
+  const name = (receipt.bankName || "").trim().replace(/\s+/g, " ");
+  if (name.toLowerCase() === "cash") return "Cash";
+  if (name) return name;
+  return (receipt.paymentMethod || "").toLowerCase() === "cash" ? "Cash" : "Unspecified";
+}
+
+/** "Ja'iz Bank Plc", "JAIZ BANK" and "Jaiz  Bank" are the same bank. */
+export function bankKey(name: string): string {
+  return name.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, "").replace(/\s+/g, " ").trim().replace(/ (plc|ltd|limited)$/, "");
 }
 
 export function bankMatches(receipt: Pick<ReportReceiptSource, "bankName" | "paymentMethod">, bank: string): boolean {
   if (!bank || bank === "ALL") return true;
-  if (bank.toLowerCase() === "cash") {
-    return receipt.paymentMethod.toLowerCase() === "cash" || (receipt.bankName || "").trim().toLowerCase() === "cash";
-  }
-  return (receipt.bankName || "").trim().toLowerCase() === bank.trim().toLowerCase();
+  return bankKey(receiptBankLabel(receipt)) === bankKey(bank);
 }
 
 function roundMoney(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
-export function receiptPortion(
-  receipt: ReportReceiptSource,
-  applied: { term: string; fee: string; from: number | null; to: number | null; session: string; limitSession: boolean }
-): { amount: number; fees: string[] } | null {
+interface PaymentFilter {
+  /** A term or "Whole Session" of the current session, or "ALL" for every term of every session. */
+  term: string;
+  fee: string;
+  from: number | null;
+  to: number | null;
+  session: string;
+}
+
+/** The part of a receipt that matches the term, fee and dates, or null when none of it does. */
+function receiptPortion(receipt: ReportReceiptSource, allLines: ReportLine[], filter: PaymentFilter): { amount: number; fees: string[] } | null {
   if (receipt.isVoided) return null;
-  if (applied.limitSession && !sameAcademicSession(receipt.session, applied.session)) return null;
-  const day = parseDayNumber(receipt.date) ?? parseDayNumber(receipt.timestamp);
-  if (applied.from !== null && (day === null || day < applied.from)) return null;
-  if (applied.to !== null && (day === null || day > applied.to)) return null;
+  if (filter.term !== "ALL" && !sameAcademicSession(receipt.session, filter.session)) return null;
+  const day = receiptDay(receipt);
+  if (filter.from !== null && (day === null || day < filter.from)) return null;
+  if (filter.to !== null && (day === null || day > filter.to)) return null;
 
-  const lines = receiptLines(receipt).filter((line) => {
-    const term = lineTerm(line, receipt.term);
-    const termOk = applied.term === "ALL" || term === applied.term;
-    const feeName = canonicalFeeName(line);
-    const feeOk = applied.fee === "ALL" || feeName.toLowerCase() === applied.fee.toLowerCase();
-    return termOk && feeOk;
-  });
+  const everyTerm = filter.term === "ALL" || filter.term === "Whole Session";
+  const lines = allLines.filter((line) => (everyTerm || line.term === filter.term) && feeMatches(line, filter.fee));
   if (!lines.length) return null;
+  return {
+    amount: roundMoney(lines.reduce((sum, line) => sum + line.amount, 0)),
+    fees: Array.from(new Set(lines.map((line) => canonicalFeeName(line)))),
+  };
+}
 
-  const everyLineInTerm = applied.term === "ALL" || receiptLines(receipt).every((line) => lineTerm(line, receipt.term) === applied.term);
-  const narrow = applied.fee !== "ALL" || !everyLineInTerm;
-  const amount = narrow
-    ? roundMoney(lines.reduce((sum, line) => sum + Number(line.amount || 0), 0))
-    : roundMoney(receipt.amountPaid);
-  return { amount, fees: Array.from(new Set(lines.map((line) => canonicalFeeName(line)))) };
+/** The payment date on the receipt. The time it was issued is used only when that date cannot be read. */
+function receiptDay(receipt: Pick<ReportReceiptSource, "date" | "timestamp">): number | null {
+  return parseDayNumber(receipt.date) ?? parseDayNumber(receipt.timestamp);
+}
+
+/** Adds a name to a list of choices unless the same name is there with different capitals or spacing. */
+function addChoice(choices: Map<string, string>, name: string, key = name.toLowerCase()) {
+  if (name && !choices.has(key)) choices.set(key, name);
 }
 
 function sortArm(left: string, right: string): number {
@@ -234,10 +305,12 @@ export function buildAccountReport(
     concessions?: Partial<ConcessionCategoryConfig>;
   },
   query: ReportQuery,
-  openingDebts: Record<string, OpeningDebt> = {}
+  openingDebts: Record<string, OpeningDebt> = {},
+  unlinkedReceipts: ReportUnlinkedReceiptSource[] = []
 ) {
   const activeTerm: TermPeriod = isTermPeriod(school.currentTerm) ? school.currentTerm : "1st Term";
-  const requestedTerm = query.term && (query.term === "ALL" || isPaymentPeriod(query.term)) ? query.term : activeTerm;
+  const requestedTerm = query.term && (query.term === "ALL" || isPaymentPeriod(query.term)) ? query.term : "ALL";
+  // Bills and balances always belong to one period. With every term chosen, that is the current term.
   const ledgerPeriod: PaymentPeriod = requestedTerm === "ALL" ? activeTerm : requestedTerm;
   const classLevel = query.classLevel && query.classLevel !== "ALL" ? query.classLevel : "ALL";
   const arm = query.arm && query.arm !== "ALL" ? query.arm : "ALL";
@@ -248,31 +321,93 @@ export function buildAccountReport(
   let to = parseDayNumber(query.to);
   if (from !== null && to !== null && from > to) [from, to] = [to, from];
   const session = (school.currentSession || "").replace(/\bAcademic\s*/gi, "").trim();
-  const bankBuckets = new Map<string, { totalAmount: number; receiptCount: number }>();
+  const filter: PaymentFilter = { term: requestedTerm, fee, from, to, session };
   const feeStructure = (school.feeStructure || []) as ClassFeeConfig[];
   const concessions = school.concessions as ConcessionCategoryConfig | undefined;
 
   const classLevels = new Set<string>();
   const arms = new Set<string>();
-  const banks = new Set<string>(["Cash", ...(school.bankAccounts || []).map((item) => item.bankName).filter(Boolean)]);
-  const feeTypes = new Set<string>(STANDARD_FEE_FILTERS);
+  // The name saved in Settings is shown for a bank, however older receipts spelled it.
+  const banks = new Map<string, string>();
+  for (const name of ["Cash", ...(school.bankAccounts || []).map((item) => (item.bankName || "").trim())]) addChoice(banks, name, bankKey(name));
+  const feeTypes = new Map<string, string>();
+  for (const name of STANDARD_FEE_FILTERS) addChoice(feeTypes, name);
+  const bankName = (receipt: ReportReceiptSource) => {
+    const label = receiptBankLabel(receipt);
+    return banks.get(bankKey(label)) || label;
+  };
 
+  // Work out every valid receipt once. All totals below come from these same lines.
+  const linesByReceipt = new Map<ReportReceiptSource, ReportLine[]>();
+  const readReceipt = (receipt: ReportReceiptSource, className: string) => {
+    if (receipt.isVoided) return;
+    const lines = receiptLines(receipt, className, activeTerm);
+    linesByReceipt.set(receipt, lines);
+    const label = receiptBankLabel(receipt);
+    addChoice(banks, label, bankKey(label));
+    for (const line of lines) addChoice(feeTypes, canonicalFeeName(line));
+  };
   for (const student of students) {
     const placement = splitClassName(student.className);
     if (placement.level) classLevels.add(placement.level);
     if (placement.arm) arms.add(placement.arm);
-    for (const receipt of student.receipts) {
-      if (receipt.isVoided) continue;
-      banks.add(receiptBankLabel(receipt));
-      for (const line of receiptLines(receipt)) feeTypes.add(canonicalFeeName(line));
+    for (const receipt of student.receipts) readReceipt(receipt, student.className);
+  }
+  for (const receipt of unlinkedReceipts) {
+    // An outside payer's "class" can be free text such as "Hall Rent", so only real classes are offered.
+    const placement = splitClassName(receipt.studentClass);
+    if ((CLASS_LEVELS as readonly string[]).includes(placement.level)) {
+      classLevels.add(placement.level);
+      if (placement.arm) arms.add(placement.arm);
     }
+    readReceipt(receipt, receipt.studentClass);
   }
 
+  const inClass = (className: string) => {
+    const placement = splitClassName(className);
+    return (classLevel === "ALL" || placement.level.toLowerCase() === classLevel.toLowerCase())
+      && (arm === "ALL" || placement.arm.toLowerCase() === arm.toLowerCase());
+  };
+
+  const bankBuckets = new Map<string, { totalAmount: number; receiptCount: number }>();
+  /** Matching payments, newest first. Bank totals are added before the bank filter, so every bank stays visible. */
+  const collect = (receipts: ReportReceiptSource[]) => {
+    const beforeBank = receipts.flatMap((receipt) => {
+      const portion = receiptPortion(receipt, linesByReceipt.get(receipt) || [], filter);
+      return portion ? [{ receipt, portion }] : [];
+    });
+    for (const { receipt, portion } of beforeBank) {
+      const label = bankName(receipt);
+      const bucket = bankBuckets.get(label) || { totalAmount: 0, receiptCount: 0 };
+      bucket.totalAmount = roundMoney(bucket.totalAmount + portion.amount);
+      bucket.receiptCount += 1;
+      bankBuckets.set(label, bucket);
+    }
+    const matches = beforeBank
+      .filter(({ receipt }) => bankMatches(receipt, bank))
+      .sort((left, right) => (receiptDay(right.receipt) || 0) - (receiptDay(left.receipt) || 0));
+    const paidBanks = Array.from(new Set(matches.map(({ receipt }) => bankName(receipt))));
+    return {
+      paidBanks,
+      paymentBank: paidBanks.join(", ") || "—",
+      receivedAmount: roundMoney(matches.reduce((sum, match) => sum + match.portion.amount, 0)),
+      receipts: matches.map(({ receipt, portion }) => ({
+        id: receipt.id,
+        receiptNumber: receipt.receiptNumber,
+        amount: portion.amount,
+        date: receipt.date,
+        bankName: bankName(receipt),
+        fees: portion.fees.join(", "),
+      })),
+      lastPaymentDate: matches[0]?.receipt.date,
+    };
+  };
+
+  const paymentFilterOn = bank !== "ALL" || fee !== "ALL" || from !== null || to !== null;
   const rows: ReportStudentRow[] = [];
+  let billPaid = 0;
   for (const student of students) {
-    const placement = splitClassName(student.className);
-    if (classLevel !== "ALL" && placement.level.toLowerCase() !== classLevel.toLowerCase()) continue;
-    if (arm !== "ALL" && placement.arm.toLowerCase() !== arm.toLowerCase()) continue;
+    if (!inClass(student.className)) continue;
 
     const sessionReceipts = student.receipts.filter((receipt) => !receipt.isVoided && sameAcademicSession(receipt.session, session));
     const obligations = getStudentFeeObligations(student.fullName, student.className, feeStructure, concessions, student.totalTermBill || 0);
@@ -289,42 +424,11 @@ export function buildAccountReport(
     });
     if (!statusMatches(status, ledger.status, ledger.totalBill)) continue;
 
-    const matchedBeforeBank = student.receipts.flatMap((receipt) => {
-      const portion = receiptPortion(receipt, {
-        term: requestedTerm,
-        fee,
-        from,
-        to,
-        session,
-        limitSession: from === null && to === null,
-      });
-      if (!portion) return [];
-      return [{ receipt, portion }];
-    });
-    const matches = bank === "ALL" ? matchedBeforeBank : matchedBeforeBank.filter((match) => bankMatches(match.receipt, bank));
-    const sliceWithoutBank = fee !== "ALL" || from !== null || to !== null;
-    if (sliceWithoutBank && !matchedBeforeBank.length) continue;
-    for (const match of matchedBeforeBank) {
-      const label = receiptBankLabel(match.receipt);
-      const bucket = bankBuckets.get(label) || { totalAmount: 0, receiptCount: 0 };
-      bucket.totalAmount = roundMoney(bucket.totalAmount + match.portion.amount);
-      bucket.receiptCount += 1;
-      bankBuckets.set(label, bucket);
-    }
-    if (bank !== "ALL" && !matches.length) continue;
-
-    const receivedAmount = roundMoney(matches.reduce((sum, match) => sum + match.portion.amount, 0));
-    const paidBanks = Array.from(new Set(matches.map((match) => receiptBankLabel(match.receipt))));
-    const receipts = matches.map((match) => ({
-      id: match.receipt.id,
-      receiptNumber: match.receipt.receiptNumber,
-      amount: match.portion.amount,
-      date: match.receipt.date,
-      bankName: receiptBankLabel(match.receipt),
-      fees: match.portion.fees.join(", "),
-    }));
-
+    const payments = collect(student.receipts);
+    if (paymentFilterOn && !payments.receipts.length) continue;
+    billPaid += ledger.totalPaid;
     rows.push({
+      kind: "student",
       id: student.id,
       regNumber: student.regNumber,
       fullName: student.fullName,
@@ -335,14 +439,33 @@ export function buildAccountReport(
       totalPaid: ledger.totalPaid,
       balanceRemaining: ledger.balanceRemaining,
       status: ledger.status,
-      paymentBank: paidBanks.join(", ") || "—",
-      paidBanks,
-      receivedAmount,
-      receipts,
-      lastPaymentDate: receipts[0]?.date,
+      ...payments,
     });
   }
 
+  // Payment status describes a student's account, so these receipts only show when no status is chosen.
+  for (const receipt of status === "ALL" ? unlinkedReceipts : []) {
+    if (!inClass(receipt.studentClass)) continue;
+    const payments = collect([receipt]);
+    if (!payments.receipts.length) continue;
+    const regNumber = (receipt.regNumber || "").trim();
+    rows.push({
+      kind: regNumber && regNumber.toUpperCase() !== "N/A" ? "removed" : "outside",
+      id: `receipt:${receipt.id}`,
+      regNumber: regNumber || "N/A",
+      fullName: receipt.studentName,
+      class: receipt.studentClass,
+      parentName: receipt.parentName,
+      parentPhone: receipt.parentPhone,
+      totalTermBill: 0,
+      totalPaid: 0,
+      balanceRemaining: 0,
+      status: "UNPAID",
+      ...payments,
+    });
+  }
+
+  const studentRows = rows.filter((row) => row.kind === "student");
   const bankTotal = Array.from(bankBuckets.values()).reduce((sum, item) => sum + item.totalAmount, 0);
   const bankReconciliation = Array.from(bankBuckets.entries())
     .map(([bankName, stats]) => ({
@@ -357,15 +480,16 @@ export function buildAccountReport(
   const collectedRevenue = roundMoney(rows.reduce((sum, row) => sum + row.receivedAmount, 0));
   const outstandingDebt = roundMoney(rows.reduce((sum, row) => sum + row.balanceRemaining, 0));
   const summary: ReportSummary = {
-    period: requestedTerm === "ALL" ? `All terms • ${session}` : `${requestedTerm} • ${session}`,
-    totalStudents: rows.length,
+    period: requestedTerm === "ALL" ? "All terms and sessions" : `${requestedTerm} • ${session}`,
+    totalStudents: studentRows.length,
     expectedRevenue,
     collectedRevenue,
     outstandingDebt,
-    collectionRate: expectedRevenue > 0 ? Math.min(100, Math.round((collectedRevenue / expectedRevenue) * 100)) : 0,
-    fullPaymentCount: rows.filter((row) => row.totalTermBill === 0 || row.status === "FULL").length,
-    partialPaymentCount: rows.filter((row) => row.totalTermBill > 0 && row.status === "PARTIAL").length,
-    unpaidCount: rows.filter((row) => row.totalTermBill > 0 && row.status === "UNPAID").length,
+    // Share of the bills that is settled. Money for other terms, sessions or outside payers does not count toward it.
+    collectionRate: expectedRevenue > 0 ? Math.min(100, Math.round((billPaid / expectedRevenue) * 100)) : 0,
+    fullPaymentCount: studentRows.filter((row) => row.totalTermBill === 0 || row.status === "FULL").length,
+    partialPaymentCount: studentRows.filter((row) => row.totalTermBill > 0 && row.status === "PARTIAL").length,
+    unpaidCount: studentRows.filter((row) => row.totalTermBill > 0 && row.status === "UNPAID").length,
     filteredBank: bank !== "ALL" ? bank : undefined,
     filteredClass: classLevel !== "ALL" ? classLevel : undefined,
     bankReconciliation,
@@ -375,10 +499,10 @@ export function buildAccountReport(
   const options: AccountReportOptions = {
     classLevels: Array.from(classLevels).sort((a, b) => classLevelOrder(a) - classLevelOrder(b) || a.localeCompare(b)),
     arms: Array.from(arms).sort(sortArm),
-    banks: Array.from(banks).sort((a, b) => a.localeCompare(b)),
+    banks: Array.from(banks.values()).sort((a, b) => a.localeCompare(b)),
     feeTypes: [
-      ...STANDARD_FEE_FILTERS.filter((name) => feeTypes.has(name)),
-      ...Array.from(feeTypes).filter((name) => !STANDARD_FEE_FILTERS.includes(name)).sort((a, b) => a.localeCompare(b)),
+      ...STANDARD_FEE_FILTERS,
+      ...Array.from(feeTypes.values()).filter((name) => !STANDARD_FEE_FILTERS.includes(name)).sort((a, b) => a.localeCompare(b)),
     ],
     terms: ["ALL", "1st Term", "2nd Term", "3rd Term", "Whole Session"],
   };
@@ -392,6 +516,7 @@ export function buildAccountReport(
     from: query.from || "",
     to: query.to || "",
     session,
+    billPeriod: ledgerPeriod,
   };
   return { rows, summary, options, applied };
 }

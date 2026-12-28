@@ -23,7 +23,11 @@ export function ReportFilters({ form }: Props) {
     students, options, applied, handleResetFilters, hasActiveFilters,
   } = form;
   const session = applied?.session || "";
-  const termLabel = (value: string) => value === "ALL" ? "All terms" : `${value}${session ? ` ${session}` : ""}`;
+  const termLabel = (value: string) => value === "ALL" ? "All terms and sessions" : `${value}${session ? ` ${session}` : ""}`;
+
+  const feeLabel = (value: string) => value === "School Uniform" ? "School Uniform (all)" : value === "Textbooks" ? "Textbooks (all)" : value;
+  const studentCount = students.filter((row) => row.kind === "student").length;
+  const otherCount = students.length - studentCount;
 
   return (
     <div className="space-y-4 rounded-xl border border-slate-200/80 bg-white p-5 shadow-xs">
@@ -37,8 +41,8 @@ export function ReportFilters({ form }: Props) {
           </select>
         </Field>
         <Field label="Term">
-          <select aria-label="Term" value={term || applied?.term || ""} onChange={(event) => setTerm(event.target.value)} className={control}>
-            {options.terms.map((value) => <option key={value} value={value}>{termLabel(value)}</option>)}
+          <select aria-label="Term" value={term} onChange={(event) => setTerm(event.target.value)} className={control}>
+            {(options.terms.includes(term) ? options.terms : [term, ...options.terms]).map((value) => <option key={value} value={value}>{termLabel(value)}</option>)}
           </select>
         </Field>
         <Field label="Class">
@@ -62,7 +66,7 @@ export function ReportFilters({ form }: Props) {
         <Field label="Fee">
           <select aria-label="Fee" value={feeFilter} onChange={(event) => setFeeFilter(event.target.value)} className={control}>
             <option value="ALL">All fees</option>
-            {options.feeTypes.map((fee) => <option key={fee} value={fee}>{fee}</option>)}
+            {options.feeTypes.map((fee) => <option key={fee} value={fee}>{feeLabel(fee)}</option>)}
           </select>
         </Field>
         <Field label="Paid from">
@@ -76,9 +80,9 @@ export function ReportFilters({ form }: Props) {
       {hasActiveFilters && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200/90 bg-emerald-50/70 px-4 py-2.5 text-sm">
           <p className="font-medium text-slate-700">
-            <span className="font-semibold text-emerald-900">Showing {students.length} students</span>
+            <span className="font-semibold text-emerald-900">Showing {studentCount} students{otherCount ? ` and ${otherCount} other payment${otherCount === 1 ? "" : "s"}` : ""}</span>
             {applied ? ` for ${termLabel(applied.term)}` : ""}.
-            {feeFilter !== "ALL" ? ` Fee: ${feeFilter}.` : ""}
+            {feeFilter !== "ALL" ? ` Fee: ${feeLabel(feeFilter)}.` : ""}
             {bankFilter !== "ALL" ? ` Bank: ${bankFilter}.` : ""}
             {fromDate || toDate ? ` Dates: ${fromDate || "start"} to ${toDate || "today"}.` : ""}
           </p>

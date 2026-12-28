@@ -11,14 +11,16 @@ export type ReportExport = {
   statusFilter: string;
   feeFilter: string;
   term: string;
+  billPeriod: string;
   fromDate: string;
   toDate: string;
   session: string;
 };
-export function exportReportExcel({ students, classFilter, armFilter, bankFilter, statusFilter, feeFilter, term, fromDate, toDate }: ReportExport) {
-  if (!students.length) return;
+/** Shown in place of a payment status on rows that are not current students. */
+export const ROW_KIND_LABELS = { outside: "Outside payer", removed: "Removed student" } as const;
 
-  const rows = students.map((student) => ({
+export function reportExcelRows(students: ReportStudentRow[]) {
+  return students.map((student) => ({
     "Student Name": student.fullName,
     "Registration Number": student.regNumber,
     Class: student.class,
@@ -28,9 +30,15 @@ export function exportReportExcel({ students, classFilter, armFilter, bankFilter
     "Receiving Bank": student.paymentBank || "N/A",
     "Received In Filter (NGN)": student.receivedAmount,
     "Outstanding Debt (NGN)": student.balanceRemaining,
-    "Payment Status": student.status,
+    "Payment Status": student.kind !== "student" ? ROW_KIND_LABELS[student.kind] : student.totalTermBill === 0 ? "No fee due" : student.status,
     "Last Payment Date": student.lastPaymentDate || "N/A",
   }));
+}
+
+export function exportReportExcel({ students, classFilter, armFilter, bankFilter, statusFilter, feeFilter, term, fromDate, toDate }: ReportExport) {
+  if (!students.length) return;
+
+  const rows = reportExcelRows(students);
   const sheet = XLSX.utils.json_to_sheet(rows);
   sheet["!cols"] = [
     { wch: 28 },
@@ -63,7 +71,7 @@ const reportStatusLabels: Record<string, string> = {
 };
 
 /** Build school account statements independently of the download action. */
-export async function createReportPDF({ students, summary, school, classFilter, armFilter, bankFilter, statusFilter, feeFilter, term, fromDate, toDate, session }: ReportExport) {
+export async function createReportPDF({ students, summary, school, classFilter, armFilter, bankFilter, statusFilter, feeFilter, term, billPeriod, fromDate, toDate, session }: ReportExport) {
   const { jsPDF } = await import("jspdf");
   const autoTable = (await import("jspdf-autotable")).default;
   const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
@@ -80,6 +88,9 @@ export async function createReportPDF({ students, summary, school, classFilter, 
   const time = generatedAt.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   const schoolName = school?.name || "Alfurqan International Academy";
   const sessionLabel = session || school?.currentSession || "Session not specified";
+  const periodLabel = term === "ALL" ? "All terms and sessions" : `${term} | ${sessionLabel}`;
+  const studentCount = students.filter((row) => row.kind === "student").length;
+  const otherCount = students.length - studentCount;
   const channel = bankFilter === "ALL" ? "All collection channels" : bankFilter;
   const classLabel = `${classFilter === "ALL" ? "All classes" : classFilter}${armFilter !== "ALL" ? ` ${armFilter}` : ""}`;
   const feeLabel = feeFilter === "ALL" ? "All fees" : feeFilter;
@@ -96,7 +107,7 @@ export async function createReportPDF({ students, summary, school, classFilter, 
   const summaryY = detailY + 30;
   const tableY = summaryY + 27;
 
-  doc.setProperties({ title: `${title} - ${channel}`, subject: `${term} | ${sessionLabel}`, author: schoolName, creator: "Alfurqan Pay" });
+  doc.setProperties({ title: `${title} - ${channel}`, subject: periodLabel, author: schoolName, creator: "Alfurqan Pay" });
 
   const drawHeader = (firstPage: boolean) => {
     doc.setFillColor(...brand);
@@ -125,7 +136,7 @@ export async function createReportPDF({ students, summary, school, classFilter, 
       doc.setFont("helvetica", "normal");
       doc.setFontSize(8);
       doc.setTextColor(...muted);
-      doc.text(doc.splitTextToSize(`${channel}  |  ${term}  |  ${sessionLabel}`, contentWidth), margin, headerBottom + 12);
+      doc.text(doc.splitTextToSize(`${channel}  |  ${periodLabel}`, contentWidth), margin, headerBottom + 12);
     }
   };
 
@@ -136,7 +147,7 @@ export async function createReportPDF({ students, summary, school, classFilter, 
   doc.setFontSize(8);
   const metadata = [
     ["Collection channel", channel],
-    ["Academic period", `${term} | ${sessionLabel}`],
+    ["Academic period", periodLabel],
     ["Class / arm / status", `${classLabel} | ${statusLabel}`],
     ["Fee / payment dates", `${feeLabel} | ${dateLabel}`],
   ];
@@ -157,7 +168,7 @@ export async function createReportPDF({ students, summary, school, classFilter, 
     ["Fees assessed (NGN)", amount(summary?.expectedRevenue || 0)],
     ["Received in this filter (NGN)", amount(summary?.collectedRevenue || 0)],
     ["Outstanding balance (NGN)", amount(summary?.outstandingDebt || 0)],
-    ["Student accounts", String(students.length)],
+    [otherCount ? "Student accounts + other payments" : "Student accounts", otherCount ? `${studentCount} + ${otherCount}` : String(studentCount)],
   ];
   metrics.forEach(([label, value], index) => {
     const x = margin + index * contentWidth / 4 + 4;
@@ -177,7 +188,7 @@ export async function createReportPDF({ students, summary, school, classFilter, 
   doc.setFont("helvetica", "normal");
   doc.setFontSize(7);
   doc.setTextColor(...muted);
-  doc.text("Currency: Nigerian naira (NGN). Received amounts and receipt numbers follow the filters on this statement.", margin, summaryY + 25);
+  doc.text("Currency: Nigerian naira (NGN). Received amounts and receipt numbers follow the filters on this statement." + (billPeriod ? ` Fees assessed and balances are for ${billPeriod}, ${sessionLabel}.` : ""), margin, summaryY + 25);
 
   autoTable(doc, {
     startY: tableY,
@@ -195,7 +206,7 @@ export async function createReportPDF({ students, summary, school, classFilter, 
       amount(student.receivedAmount),
       student.totalTermBill > 0 ? amount(student.totalTermBill) : "-",
       student.totalTermBill === 0 ? "-" : amount(Math.max(0, student.balanceRemaining)),
-      student.totalTermBill === 0 ? "No fee assessed" : reportStatusLabels[student.status] || student.status,
+      student.kind !== "student" ? ROW_KIND_LABELS[student.kind] : student.totalTermBill === 0 ? "No fee assessed" : reportStatusLabels[student.status] || student.status,
       student.paymentBank && student.paymentBank !== "—" ? student.paymentBank : "-",
     ]),
     styles: {
@@ -241,7 +252,7 @@ export async function createReportPDF({ students, summary, school, classFilter, 
     doc.text(`Page ${page} of ${pageCount}`, pageWidth - margin, pageHeight - 11, { align: "right" });
     doc.setFontSize(6.5);
     doc.text(`Prepared by: ${school?.accountantName || "Accounts Office"}`, margin, pageHeight - 7);
-    doc.text(`${students.length} student accounts | ${date}`, pageWidth - margin, pageHeight - 7, { align: "right" });
+    doc.text(`${studentCount} student accounts${otherCount ? ` + ${otherCount} other payment${otherCount === 1 ? "" : "s"}` : ""} | ${date}`, pageWidth - margin, pageHeight - 7, { align: "right" });
   }
   return doc;
 }

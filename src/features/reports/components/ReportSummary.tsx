@@ -5,9 +5,10 @@ import {
   Landmark,
   RotateCcw
 } from "lucide-react";
-type Props = { form: Pick<ReturnType<typeof useReport>, "bankFilter" | "setBankFilter" | "students" | "summary" | "hideSensitive" | "paymentSlice"> };
+type Props = { form: Pick<ReturnType<typeof useReport>, "bankFilter" | "setBankFilter" | "students" | "summary" | "hideSensitive" | "paymentSlice" | "applied"> };
 export function ReportSummary({ form }: Props) {
-  const { bankFilter, setBankFilter, summary, hideSensitive, paymentSlice } = form;
+  const { bankFilter, setBankFilter, summary, hideSensitive, paymentSlice, applied } = form;
+  const billPeriod = applied?.billPeriod || "Term";
   return (<>
     {/* 4 KPI Summary Cards */}
     <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -19,7 +20,7 @@ export function ReportSummary({ form }: Props) {
           {hideSensitive ? "₦ * * * * * *" : summary ? formatNaira(summary.expectedRevenue) : "₦0"}
         </div>
         <div className="text-xs text-slate-500 mt-1">
-          Term bills for {hideSensitive ? "* *" : (summary?.totalStudents || 0)} students in this filter
+          {billPeriod} bills for {hideSensitive ? "* *" : (summary?.totalStudents || 0)} students in this filter
         </div>
       </div>
 
@@ -31,7 +32,7 @@ export function ReportSummary({ form }: Props) {
           {hideSensitive ? "₦ * * * * * *" : summary ? formatNaira(summary.collectedRevenue) : "₦0"}
         </div>
         <div className="text-xs font-bold text-emerald-700 mt-1">
-          {paymentSlice ? "Payments that match the fee, bank, and dates" : hideSensitive ? "**%" : `${summary?.collectionRate || 0}% of the term bills`}
+          {paymentSlice ? "Payments that match the fee, bank, and dates" : hideSensitive ? "**%" : `${summary?.collectionRate || 0}% of ${billPeriod} bills paid`}
         </div>
       </div>
 

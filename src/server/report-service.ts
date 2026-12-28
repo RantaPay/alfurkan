@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { buildAccountReport, type ReportQuery, type ReportStudentSource } from "@/lib/report-query";
+import { buildAccountReport, type ReportQuery, type ReportStudentSource, type ReportUnlinkedReceiptSource } from "@/lib/report-query";
 import {
   ReportSummary
 } from "@/lib/types";
@@ -143,17 +143,27 @@ export async function getReportData(
 
 /** Filtered accounts report. Reads records and returns a view. It does not write. */
 export async function getAccountReport(query: ReportQuery) {
-  const school = await getSchoolProfile();
-  const students = await prisma.student.findMany({
-    include: {
-      receipts: {
-        where: { isVoided: false },
-        include: { items: true },
-        orderBy: { timestamp: "desc" },
+  // Every active receipt is read on its own, not through the student list, so payments from
+  // outside payers and from students who were later removed are part of the bank totals.
+  const [school, { openingDebts }, students, receipts] = await Promise.all([
+    getSchoolProfile(),
+    getExtras(),
+    prisma.student.findMany({
+      select: { id: true, regNumber: true, fullName: true, class: true, parentName: true, parentPhone: true, totalTermBill: true },
+      orderBy: { fullName: "asc" },
+    }),
+    prisma.receipt.findMany({
+      where: { isVoided: false },
+      select: {
+        id: true, receiptNumber: true, studentId: true, regNumber: true, studentName: true, studentClass: true,
+        parentName: true, parentPhone: true, amountPaid: true, date: true, timestamp: true, term: true, session: true,
+        isVoided: true, paymentMethod: true, bankName: true,
+        items: { select: { name: true, category: true, amount: true, paymentTerm: true } },
       },
-    },
-    orderBy: { fullName: "asc" },
-  });
+      orderBy: { timestamp: "desc" },
+    }),
+  ]);
+
   const source: ReportStudentSource[] = students.map((student) => ({
     id: student.id,
     regNumber: student.regNumber,
@@ -162,26 +172,17 @@ export async function getAccountReport(query: ReportQuery) {
     parentName: student.parentName,
     parentPhone: student.parentPhone,
     totalTermBill: student.totalTermBill,
-    receipts: student.receipts.map((receipt) => ({
-      id: receipt.id,
-      receiptNumber: receipt.receiptNumber,
-      amountPaid: receipt.amountPaid,
-      date: receipt.date,
-      timestamp: receipt.timestamp.toISOString(),
-      term: receipt.term,
-      session: receipt.session,
-      isVoided: receipt.isVoided,
-      paymentMethod: receipt.paymentMethod,
-      bankName: receipt.bankName,
-      items: receipt.items.map((item) => ({
-        name: item.name,
-        category: item.category,
-        amount: item.amount,
-        paymentTerm: item.paymentTerm,
-      })),
-    })),
+    receipts: [],
   }));
-  const { openingDebts } = await getExtras();
-  const report = buildAccountReport(source, school, query, openingDebts);
+  const byStudent = new Map(source.map((student) => [student.id, student]));
+  const unlinked: ReportUnlinkedReceiptSource[] = [];
+  for (const { studentId, timestamp, ...receipt } of receipts) {
+    const entry = { ...receipt, timestamp: timestamp.toISOString() };
+    const student = studentId ? byStudent.get(studentId) : undefined;
+    if (student) student.receipts.push(entry);
+    else unlinked.push(entry);
+  }
+
+  const report = buildAccountReport(source, school, query, openingDebts, unlinked);
   return { summary: report.summary, students: report.rows, options: report.options, applied: report.applied, school };
 }
